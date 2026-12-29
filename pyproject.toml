@@ -1,6 +1,6 @@
 [project]
 name = "music-vault"
-version = "0.3.0"
+version = "0.4.0"
 description = "General-purpose offline music library manager, metadata/lyrics editor, and loudness-normalized export compiler"
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
@@ -18,7 +18,7 @@ dev = [
 ]
 
 [project.scripts]
-music-vault = "music_vault.ui.app:main"
+music-vault = "music_vault.cli:main"
 music-vault-gui = "music_vault.ui.app:main"
 
 [build-system]
