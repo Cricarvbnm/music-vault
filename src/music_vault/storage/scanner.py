@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import Callable
 
@@ -11,6 +12,129 @@ from ..domain.models import ScanResult, TrackMeta, TrackSourceRef
 from ..domain.utils import generate_id, split_multi_value, utc_now_iso
 from .fs_utils import compute_fast_sha256
 from .workspace import Workspace
+
+_LOCKS_GUARD = threading.Lock()
+_WORKSPACE_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _get_workspace_lock(workspace: Workspace) -> threading.Lock:
+    key = workspace.workspace_key
+    with _LOCKS_GUARD:
+        lock = _WORKSPACE_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _WORKSPACE_LOCKS[key] = lock
+        return lock
+
+
+def _meta_richness(meta: TrackMeta, has_lyrics: bool) -> tuple:
+    non_empty = sum(
+        1
+        for val in (
+            meta.artists,
+            meta.composers,
+            meta.album,
+            meta.album_artists,
+            meta.track_number,
+            meta.track_total,
+            meta.disc_number,
+            meta.disc_total,
+            meta.year,
+            meta.genres,
+            meta.comment,
+        )
+        if val
+    )
+    return (
+        not meta.source.missing,
+        has_lyrics,
+        bool(meta.cover_hash),
+        bool(meta.loudness),
+        non_empty,
+        meta.updated_at or "",
+    )
+
+
+def _merge_missing_into_canonical(
+    workspace: Workspace,
+    canonical: TrackMeta,
+    canonical_has_lyrics: bool,
+    dup: TrackMeta,
+) -> bool:
+    """Copy any non-empty fields/cover/loudness/lyrics from dup if canonical lacks them."""
+    changed = False
+    for field in (
+        "artists",
+        "composers",
+        "album",
+        "album_artists",
+        "track_number",
+        "track_total",
+        "disc_number",
+        "disc_total",
+        "year",
+        "genres",
+        "comment",
+        "cover_hash",
+        "loudness",
+    ):
+        cur_val = getattr(canonical, field)
+        dup_val = getattr(dup, field)
+        if not cur_val and dup_val:
+            setattr(canonical, field, dup_val)
+            changed = True
+    if not canonical_has_lyrics:
+        try:
+            dup_lyr = workspace.load_lyrics(dup.track_id)
+        except Exception:
+            dup_lyr = None
+        if dup_lyr is not None and dup_lyr.lines:
+            workspace.save_lyrics(canonical.track_id, dup_lyr, update_cache=False)
+            canonical_has_lyrics = True
+            changed = True
+    if changed:
+        workspace.save_track_meta(canonical, update_cache=False)
+    return canonical_has_lyrics
+
+
+def _dedupe_source_rel_paths(
+    workspace: Workspace,
+    source_id: str,
+    tracks: list[TrackMeta],
+) -> tuple[dict[str, TrackMeta], set[str]]:
+    """Collapse duplicate records sharing the exact same (source_id, rel_path)."""
+    groups: dict[str, list[TrackMeta]] = {}
+    for meta in tracks:
+        if meta.source.source_id == source_id:
+            groups.setdefault(meta.source.rel_path, []).append(meta)
+
+    by_rel: dict[str, TrackMeta] = {}
+    removed_ids: set[str] = set()
+    for rel_path, group in groups.items():
+        if len(group) == 1:
+            by_rel[rel_path] = group[0]
+            continue
+
+        scored: list[tuple[tuple, bool, TrackMeta]] = []
+        for meta in group:
+            has_lyr = False
+            try:
+                has_lyr = bool(workspace.load_lyrics(meta.track_id).lines)
+            except Exception:
+                has_lyr = False
+            scored.append((_meta_richness(meta, has_lyr), has_lyr, meta))
+        scored.sort(key=lambda item: item[0], reverse=True)
+
+        _, canonical_has_lyr, canonical = scored[0]
+        for _, _dup_has_lyr, dup in scored[1:]:
+            canonical_has_lyr = _merge_missing_into_canonical(
+                workspace, canonical, canonical_has_lyr, dup
+            )
+            workspace.delete_track_record(dup.track_id)
+            removed_ids.add(dup.track_id)
+        by_rel[rel_path] = canonical
+
+    return by_rel, removed_ids
 
 
 def _parse_filename_fallback(stem: str) -> tuple[str, list[str]]:
@@ -27,6 +151,15 @@ def scan_source(
     progress_cb: Callable[[int, int, str], None] | None = None,
 ) -> ScanResult:
     """Scan a single DirectorySource read-only and reconcile with workspace tracks."""
+    with _get_workspace_lock(workspace):
+        return _scan_source_locked(workspace, source_id, progress_cb=progress_cb)
+
+
+def _scan_source_locked(
+    workspace: Workspace,
+    source_id: str,
+    progress_cb: Callable[[int, int, str], None] | None = None,
+) -> ScanResult:
     source = workspace.get_source(source_id)
     if source is None:
         raise KeyError(f"Directory source not found: {source_id}")
@@ -41,17 +174,20 @@ def scan_source(
     iterator = root.rglob("*") if source.recursive else root.iterdir()
     files = sorted(f for f in iterator if f.is_file() and f.suffix.lower() in exts)
 
-    # Index existing workspace records
-    by_rel_in_source: dict[str, TrackMeta] = {}
-    by_sha: dict[str, list[TrackMeta]] = {}
+    # Index existing workspace records and collapse any exact (source_id, rel_path) duplicates
+    all_tracks: list[TrackMeta] = []
     for tid in workspace.list_track_ids():
         try:
-            meta = workspace.load_track_meta(tid)
+            all_tracks.append(workspace.load_track_meta(tid))
         except Exception:
             continue
+
+    by_rel_in_source, removed_ids = _dedupe_source_rel_paths(workspace, source.id, all_tracks)
+    by_sha: dict[str, list[TrackMeta]] = {}
+    for meta in all_tracks:
+        if meta.track_id in removed_ids:
+            continue
         by_sha.setdefault(meta.source.fast_sha256, []).append(meta)
-        if meta.source.source_id == source.id:
-            by_rel_in_source[meta.source.rel_path] = meta
 
     matched_track_ids: set[str] = set()
     total = len(files)

@@ -91,3 +91,44 @@ def test_scan_relink_and_missing_protection(tmp_path: Path):
     assert counts2["missing_source"] == 1
     assert len(db.query_tracks(ws.workspace_key, view="missing_source")) == 1
     assert len(db.query_tracks(ws.workspace_key, search="electronic")) == 1
+
+
+def test_concurrent_scan_and_exact_duplicate_cleanup(tmp_path: Path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    ffmpeg_exe = resolve_ffmpeg()
+    src_dir = tmp_path / "library_src"
+    src_dir.mkdir()
+    track = src_dir / "Single Song - Artist X.mp3"
+    _gen_mp3(ffmpeg_exe, track, freq=520)
+
+    db = LocalCacheDB(db_path=tmp_path / "cache.sqlite3")
+    ws = Workspace(tmp_path / "workspace", cache_db=db)
+    src = ws.add_source("Local Music", src_dir, recursive=False)
+
+    # 1. Two concurrent scans must never create duplicate records
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f1 = pool.submit(scan_source, ws, src.id)
+        f2 = pool.submit(scan_source, ws, src.id)
+        f1.result()
+        f2.result()
+
+    tids = ws.list_track_ids()
+    assert len(tids) == 1
+
+    # 2. Manually inject an exact (source_id, rel_path) duplicate with richer metadata/lyrics
+    base_meta = ws.load_track_meta(tids[0])
+    dup_meta = base_meta.model_copy(deep=True)
+    dup_meta.track_id = "trk_manual_dup"
+    dup_meta.album = "Richer Album"
+    ws.save_track_meta(dup_meta)
+    ws.save_lyrics(dup_meta.track_id, LyricsDocument(lines=[LyricLine(start_ms=1000, text="Saved Lyric")]))
+    assert len(ws.list_track_ids()) == 2
+
+    scan_source(ws, src.id)
+    remaining = ws.list_track_ids()
+    assert len(remaining) == 1
+    kept = ws.load_track_meta(remaining[0])
+    assert kept.album == "Richer Album"
+    assert ws.load_lyrics(remaining[0]).lines[0].text == "Saved Lyric"
+    assert db.get_counts(ws.workspace_key)["all"] == 1
