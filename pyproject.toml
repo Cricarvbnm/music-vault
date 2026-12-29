@@ -9,7 +9,7 @@ dependencies = [
     "pydantic>=2.7",
     "mutagen>=1.47",
     "imageio-ffmpeg>=0.5",
-    "httpx[socks]>=0.27",
+    "requests[socks]>=2.32",
 ]
 
 [dependency-groups]

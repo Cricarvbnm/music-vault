@@ -9,7 +9,7 @@ from difflib import SequenceMatcher
 from typing import Any, Callable
 from urllib.parse import urlparse
 
-import httpx
+import requests
 
 from ..audio.lyrics import merge_lrc_translations, parse_lrc
 from ..domain.models import LyricLine, LyricsDocument, TrackMeta
@@ -337,11 +337,16 @@ def download_cover_bytes(
     req_headers = {"User-Agent": APP_USER_AGENT}
     if headers:
         req_headers.update(headers)
-    with httpx.Client(follow_redirects=True, proxy=proxy_url.strip() or None, timeout=timeout_sec) as client:
-        with client.stream("GET", url, headers=req_headers) as resp:
+    with requests.Session() as session:
+        if proxy_url.strip():
+            p = proxy_url.strip()
+            session.proxies.update({"http": p, "https": p})
+        with session.get(url, headers=req_headers, stream=True, timeout=timeout_sec) as resp:
             resp.raise_for_status()
             buf = bytearray()
-            for chunk in resp.iter_bytes():
+            for chunk in resp.iter_content(chunk_size=16384):
+                if not chunk:
+                    continue
                 buf.extend(chunk)
                 if len(buf) > max_bytes:
                     raise ValueError(f"Cover image exceeds size limit ({max_bytes} bytes)")

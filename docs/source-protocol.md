@@ -41,7 +41,7 @@ A source is a directory containing `source.json` and your executable/script:
 ```
 
 - **Placeholders in `command`**:
-  - `{python}` expands to the host app's Python executable (reuses `httpx` in the app environment with zero extra setup).
+  - `{python}` expands to the host app's Python executable (reuses `requests` in the app environment with zero extra setup).
   - `{source_dir}` expands to the directory containing `source.json` (also used as the subprocess working directory).
 - **`persistent`**:
   - `false` (default): read one request line from `stdin`, write one response line to `stdout`, exit.
@@ -136,7 +136,7 @@ process.stdout.write(JSON.stringify({ id: req.id, ok: true, result }) + "\n");
 每个源是一个独立目录，包含 `source.json` 与可执行脚本/程序：
 
 - **`command` 占位符**：
-  - `{python}`：自动替换为宿主软件的 Python 可执行文件（直接复用内置 `httpx`，零额外依赖）。
+  - `{python}`：自动替换为宿主软件的 Python 可执行文件（直接复用内置 `requests`，零额外依赖）。
   - `{source_dir}`：自动替换为 `source.json` 所在目录（同时作为子进程工作目录）。
 - **`persistent`**：
   - `false`（默认）：读一行 `stdin` → 打印一行 `stdout` → 退出。

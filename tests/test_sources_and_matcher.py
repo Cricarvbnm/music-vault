@@ -16,6 +16,7 @@ from music_vault.sources.matcher import (
     apply_batch_proposals,
     apply_metadata_fields,
     compute_metadata_diff,
+    download_cover_bytes,
     fetch_lyrics_document,
     fetch_metadata_detail,
     format_traces_log,
@@ -468,6 +469,38 @@ def test_format_traces_log_and_musicbrainz_503_retry(tmp_path: Path):
             assert _MockAPIHandler.flaky_hits == 2
             assert any("503" in ln and "retrying" in ln for ln in trace.stderr_logs)
             assert trace.result[0]["id"] == "mb-rec-retry"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_ipv6_cidr_no_proxy_works_without_env_tampering(tmp_path: Path, monkeypatch):
+    no_proxy_val = "localhost,127.0.0.1,::1,fd7a:115c:a1e0::/48"
+    monkeypatch.setenv("NO_PROXY", no_proxy_val)
+    monkeypatch.setenv("no_proxy", no_proxy_val)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _MockAPIHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        reg = SourceRegistry(sources_dir=tmp_path / "sources", secrets_path=tmp_path / "secrets.json")
+        reg.save_source_settings("builtin.itunes", {"country": "JP", "baseUrl": f"http://127.0.0.1:{port}/itunes"})
+        with SourceRunner() as runner:
+            assert runner._build_env()["NO_PROXY"] == no_proxy_val
+            it = reg.get_source("builtin.itunes")
+            assert it is not None
+            trace = runner.invoke(
+                it,
+                "searchMetadata",
+                {"title": "Unravel", "artist": "TK", "artists": ["TK"], "album": "", "keyword": "Unravel TK"},
+                settings=reg.get_effective_settings("builtin.itunes"),
+            )
+            assert trace.ok
+            assert len(trace.result) == 1
+
+        img = download_cover_bytes(f"http://127.0.0.1:{port}/img/1200x1200bb.jpg")
+        assert img.startswith(b"\x89PNG")
     finally:
         server.shutdown()
         server.server_close()

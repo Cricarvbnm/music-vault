@@ -6,7 +6,7 @@ import json
 import sys
 from typing import Any
 
-import httpx
+import requests
 
 
 def _upgrade_artwork(url: str | None) -> str | None:
@@ -18,15 +18,14 @@ def _upgrade_artwork(url: str | None) -> str | None:
     return url
 
 
-def _make_client(context: dict[str, Any]) -> httpx.Client:
+def _make_session(context: dict[str, Any]) -> requests.Session:
     ua = context.get("userAgent") or "music-vault/0.3.0 (https://github.com/music-vault)"
-    proxy = (context.get("proxyUrl") or "").strip() or None
-    return httpx.Client(
-        headers={"User-Agent": ua, "Accept": "application/json"},
-        proxy=proxy,
-        timeout=15.0,
-        follow_redirects=True,
-    )
+    session = requests.Session()
+    session.headers.update({"User-Agent": ua, "Accept": "application/json"})
+    proxy = (context.get("proxyUrl") or "").strip()
+    if proxy:
+        session.proxies.update({"http": proxy, "https": proxy})
+    return session
 
 
 def _search_metadata(payload: dict[str, Any], settings: dict[str, Any], context: dict[str, Any]) -> list[dict[str, Any]]:
@@ -40,10 +39,11 @@ def _search_metadata(payload: dict[str, Any], settings: dict[str, Any], context:
     if not term:
         return []
 
-    with _make_client(context) as client:
-        resp = client.get(
+    with _make_session(context) as session:
+        resp = session.get(
             f"{base}/search",
             params={"term": term, "media": "music", "entity": "song", "country": country, "limit": 15},
+            timeout=15.0,
         )
         resp.raise_for_status()
         data = resp.json()
@@ -98,11 +98,12 @@ def handle_request(req: dict[str, Any]) -> dict[str, Any]:
         else:
             return {"id": req_id, "ok": False, "error": {"code": "UNSUPPORTED_ACTION", "message": f"Unsupported action: {action}"}}
         return {"id": req_id, "ok": True, "result": result}
-    except httpx.HTTPStatusError as exc:
+    except requests.HTTPError as exc:
+        code = f"HTTP_{exc.response.status_code}" if exc.response is not None else "HTTP_ERROR"
         return {
             "id": req_id,
             "ok": False,
-            "error": {"code": f"HTTP_{exc.response.status_code}", "message": str(exc)},
+            "error": {"code": code, "message": str(exc)},
         }
     except Exception as exc:
         return {"id": req_id, "ok": False, "error": {"code": "ERROR", "message": str(exc)}}

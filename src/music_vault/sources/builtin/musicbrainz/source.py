@@ -7,7 +7,7 @@ import sys
 import time
 from typing import Any
 
-import httpx
+import requests
 
 
 def _escape_lucene(value: str) -> str:
@@ -49,27 +49,26 @@ def _pick_best_release(releases: list[dict[str, Any]] | None) -> dict[str, Any] 
     return releases[0]
 
 
-def _make_client(context: dict[str, Any]) -> httpx.Client:
+def _make_session(context: dict[str, Any]) -> requests.Session:
     ua = context.get("userAgent") or "music-vault/0.3.0 (https://github.com/music-vault)"
-    proxy = (context.get("proxyUrl") or "").strip() or None
-    return httpx.Client(
-        headers={"User-Agent": ua, "Accept": "application/json"},
-        proxy=proxy,
-        timeout=20.0,
-        follow_redirects=True,
-    )
+    session = requests.Session()
+    session.headers.update({"User-Agent": ua, "Accept": "application/json"})
+    proxy = (context.get("proxyUrl") or "").strip()
+    if proxy:
+        session.proxies.update({"http": proxy, "https": proxy})
+    return session
 
 
 def _get_with_retry(
-    client: httpx.Client,
+    session: requests.Session,
     url: str,
     params: dict[str, Any],
     max_retries: int = 2,
-) -> httpx.Response:
+) -> requests.Response:
     """Issue GET with retry on transient 429/503 responses and stderr diagnostics."""
-    last_resp: httpx.Response | None = None
+    last_resp: requests.Response | None = None
     for attempt in range(max_retries + 1):
-        resp = client.get(url, params=params)
+        resp = session.get(url, params=params, timeout=20.0)
         last_resp = resp
         print(f"[musicbrainz] GET {url} -> {resp.status_code}", file=sys.stderr, flush=True)
         if resp.status_code in (429, 503) and attempt < max_retries:
@@ -111,8 +110,8 @@ def _search_metadata(payload: dict[str, Any], settings: dict[str, Any], context:
     if not query_str:
         return []
 
-    with _make_client(context) as client:
-        resp = _get_with_retry(client, f"{base}/recording", {"query": query_str, "fmt": "json", "limit": 12})
+    with _make_session(context) as session:
+        resp = _get_with_retry(session, f"{base}/recording", {"query": query_str, "fmt": "json", "limit": 12})
         data = resp.json()
     print(f"[musicbrainz] query={query_str!r} -> {len(data.get('recordings') or [])} recordings", file=sys.stderr, flush=True)
 
@@ -157,9 +156,9 @@ def _get_metadata_detail(payload: dict[str, Any], settings: dict[str, Any], cont
     extra = payload.get("extra") or {}
     preferred_release_id = str(extra.get("releaseId") or "")
 
-    with _make_client(context) as client:
+    with _make_session(context) as session:
         resp = _get_with_retry(
-            client,
+            session,
             f"{base}/recording/{rec_id}",
             {"inc": "artists+releases+work-rels+artist-rels+genres+tags", "fmt": "json"},
         )
@@ -259,11 +258,12 @@ def handle_request(req: dict[str, Any]) -> dict[str, Any]:
         else:
             return {"id": req_id, "ok": False, "error": {"code": "UNSUPPORTED_ACTION", "message": f"Unsupported action: {action}"}}
         return {"id": req_id, "ok": True, "result": result}
-    except httpx.HTTPStatusError as exc:
+    except requests.HTTPError as exc:
+        code = f"HTTP_{exc.response.status_code}" if exc.response is not None else "HTTP_ERROR"
         return {
             "id": req_id,
             "ok": False,
-            "error": {"code": f"HTTP_{exc.response.status_code}", "message": str(exc)},
+            "error": {"code": code, "message": str(exc)},
         }
     except Exception as exc:
         return {"id": req_id, "ok": False, "error": {"code": "ERROR", "message": str(exc)}}
