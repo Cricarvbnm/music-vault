@@ -47,6 +47,11 @@ def _search_metadata(payload: dict[str, Any], settings: dict[str, Any], context:
         )
         resp.raise_for_status()
         data = resp.json()
+    print(
+        f"[itunes] GET /search (country={country}, term={term!r}) -> {resp.status_code} ({len(data.get('results') or [])} items)",
+        file=sys.stderr,
+        flush=True,
+    )
 
     results: list[dict[str, Any]] = []
     for item in data.get("results") or []:

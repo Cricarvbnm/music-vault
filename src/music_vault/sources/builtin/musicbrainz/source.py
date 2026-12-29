@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from typing import Any
 
 import httpx
@@ -59,6 +60,37 @@ def _make_client(context: dict[str, Any]) -> httpx.Client:
     )
 
 
+def _get_with_retry(
+    client: httpx.Client,
+    url: str,
+    params: dict[str, Any],
+    max_retries: int = 2,
+) -> httpx.Response:
+    """Issue GET with retry on transient 429/503 responses and stderr diagnostics."""
+    last_resp: httpx.Response | None = None
+    for attempt in range(max_retries + 1):
+        resp = client.get(url, params=params)
+        last_resp = resp
+        print(f"[musicbrainz] GET {url} -> {resp.status_code}", file=sys.stderr, flush=True)
+        if resp.status_code in (429, 503) and attempt < max_retries:
+            retry_after = resp.headers.get("retry-after", "").strip()
+            try:
+                wait = max(0.0, min(4.0, float(retry_after)))
+            except ValueError:
+                wait = 1.5
+            print(
+                f"[musicbrainz] Transient HTTP {resp.status_code}, retrying in {wait:.1f}s ({attempt + 1}/{max_retries})",
+                file=sys.stderr,
+                flush=True,
+            )
+            time.sleep(wait)
+            continue
+        break
+    assert last_resp is not None
+    last_resp.raise_for_status()
+    return last_resp
+
+
 def _search_metadata(payload: dict[str, Any], settings: dict[str, Any], context: dict[str, Any]) -> list[dict[str, Any]]:
     base = (settings.get("baseUrl") or "https://musicbrainz.org/ws/2").rstrip("/")
     caa_base = (settings.get("coverArtBaseUrl") or "https://coverartarchive.org").rstrip("/")
@@ -80,9 +112,9 @@ def _search_metadata(payload: dict[str, Any], settings: dict[str, Any], context:
         return []
 
     with _make_client(context) as client:
-        resp = client.get(f"{base}/recording", params={"query": query_str, "fmt": "json", "limit": 12})
-        resp.raise_for_status()
+        resp = _get_with_retry(client, f"{base}/recording", {"query": query_str, "fmt": "json", "limit": 12})
         data = resp.json()
+    print(f"[musicbrainz] query={query_str!r} -> {len(data.get('recordings') or [])} recordings", file=sys.stderr, flush=True)
 
     results: list[dict[str, Any]] = []
     for rec in data.get("recordings") or []:
@@ -126,11 +158,11 @@ def _get_metadata_detail(payload: dict[str, Any], settings: dict[str, Any], cont
     preferred_release_id = str(extra.get("releaseId") or "")
 
     with _make_client(context) as client:
-        resp = client.get(
+        resp = _get_with_retry(
+            client,
             f"{base}/recording/{rec_id}",
-            params={"inc": "artists+releases+work-rels+artist-rels+genres+tags", "fmt": "json"},
+            {"inc": "artists+releases+work-rels+artist-rels+genres+tags", "fmt": "json"},
         )
-        resp.raise_for_status()
         rec = resp.json()
 
     composers: list[str] = []

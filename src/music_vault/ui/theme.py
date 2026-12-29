@@ -158,6 +158,66 @@ QPushButton#iconBtn:hover {
     color: #ffffff;
 }
 
+QWidget#sourceRowWidget {
+    background-color: transparent;
+}
+
+QLabel#sourceCountBadge {
+    color: #7f899e;
+    font-size: 11px;
+    background-color: transparent;
+}
+
+QPushButton#rowIconBtn {
+    padding: 0px;
+    font-size: 13px;
+    background-color: transparent;
+    border: none;
+    border-radius: 4px;
+    color: #9aa4bc;
+}
+
+QPushButton#rowIconBtn:hover {
+    background-color: rgba(255, 255, 255, 0.10);
+    color: #ffffff;
+}
+
+QPushButton#warnBtn {
+    background-color: #3d2e17;
+    border: 1px solid #7c5924;
+    color: #fbbf24;
+    font-weight: 600;
+}
+
+QPushButton#warnBtn:hover {
+    background-color: #4f3b1d;
+    border-color: #a1742f;
+}
+
+QMenu {
+    background-color: #1d212b;
+    border: 1px solid #32394a;
+    border-radius: 6px;
+    padding: 4px;
+    color: #e7eaf2;
+}
+
+QMenu::item {
+    padding: 6px 14px;
+    border-radius: 4px;
+}
+
+QMenu::item:selected {
+    background-color: #293857;
+    color: #ffffff;
+}
+
+QMenu::separator {
+    height: 1px;
+    background: #2c3242;
+    margin: 4px 6px;
+}
+
 QTableWidget {
     background-color: #191c24;
     alternate-background-color: #1d212a;

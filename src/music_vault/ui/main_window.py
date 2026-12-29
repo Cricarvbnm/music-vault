@@ -5,7 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, QSize, Qt, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -13,6 +14,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QProgressBar,
     QPushButton,
@@ -95,8 +97,14 @@ class MainWindow(QMainWindow):
         sl.addWidget(self.view_list)
 
         s_hdr_row = QHBoxLayout()
+        s_hdr_row.setSpacing(4)
         s_hdr = QLabel("歌曲源")
         s_hdr.setObjectName("sectionHeader")
+        self.scan_all_btn = QPushButton("↻")
+        self.scan_all_btn.setObjectName("iconBtn")
+        self.scan_all_btn.setToolTip("扫描全部歌曲源")
+        self.scan_all_btn.setFixedSize(26, 26)
+        self.scan_all_btn.clicked.connect(self._on_scan_all)
         add_src_btn = QPushButton("+")
         add_src_btn.setObjectName("iconBtn")
         add_src_btn.setToolTip("添加目录歌曲源")
@@ -104,28 +112,18 @@ class MainWindow(QMainWindow):
         add_src_btn.clicked.connect(self._on_add_source)
         s_hdr_row.addWidget(s_hdr)
         s_hdr_row.addStretch(1)
+        s_hdr_row.addWidget(self.scan_all_btn)
         s_hdr_row.addWidget(add_src_btn)
         sl.addLayout(s_hdr_row)
 
         self.source_list = QListWidget()
         self.source_list.setObjectName("navList")
+        self.source_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.source_list.customContextMenuRequested.connect(self._on_source_context_menu)
         self.source_list.currentRowChanged.connect(self._on_source_nav_changed)
         sl.addWidget(self.source_list, 1)
 
-        src_act_row = QHBoxLayout()
-        src_act_row.setSpacing(6)
-        self.scan_sel_btn = QPushButton("扫描此源")
-        self.scan_sel_btn.clicked.connect(self._on_scan_selected_source)
-        self.rm_src_btn = QPushButton("移除")
-        self.rm_src_btn.clicked.connect(self._on_remove_source)
-        src_act_row.addWidget(self.scan_sel_btn, 1)
-        src_act_row.addWidget(self.rm_src_btn)
-        sl.addLayout(src_act_row)
-
         sl.addSpacing(4)
-        scan_all_btn = QPushButton("扫描全部源")
-        scan_all_btn.setObjectName("ghostBtn")
-        scan_all_btn.clicked.connect(self._on_scan_all)
         src_mgr_btn = QPushButton("数据源管理")
         src_mgr_btn.setObjectName("ghostBtn")
         src_mgr_btn.clicked.connect(self._on_open_source_manager)
@@ -135,7 +133,6 @@ class MainWindow(QMainWindow):
         settings_btn = QPushButton("设置")
         settings_btn.setObjectName("ghostBtn")
         settings_btn.clicked.connect(self._on_open_settings)
-        sl.addWidget(scan_all_btn)
         sl.addWidget(src_mgr_btn)
         sl.addWidget(exp_cfg_btn)
         sl.addWidget(settings_btn)
@@ -267,18 +264,50 @@ class MainWindow(QMainWindow):
         sel_s = -1
         for idx, src in enumerate(cfg.sources):
             cnt = counts["by_source"].get(src.id, 0)
-            item = QListWidgetItem(f"{src.name}   ({cnt})")
+            item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, src.id)
+            item.setSizeHint(QSize(0, 36))
             item.setToolTip(src.path)
             self.source_list.addItem(item)
+
+            row_w = QWidget()
+            row_w.setObjectName("sourceRowWidget")
+            rl = QHBoxLayout(row_w)
+            rl.setContentsMargins(6, 0, 4, 0)
+            rl.setSpacing(4)
+
+            name_lbl = QLabel(src.name)
+            name_lbl.setToolTip(src.path)
+            cnt_lbl = QLabel(f"({cnt})")
+            cnt_lbl.setObjectName("sourceCountBadge")
+
+            scan_btn = QPushButton("↻")
+            scan_btn.setObjectName("rowIconBtn")
+            scan_btn.setFixedSize(22, 22)
+            scan_btn.setToolTip("扫描此歌曲源")
+            scan_btn.clicked.connect(lambda _checked=False, sid=src.id: self._run_scan_source(sid))
+
+            more_btn = QPushButton("⋯")
+            more_btn.setObjectName("rowIconBtn")
+            more_btn.setFixedSize(22, 22)
+            more_btn.setToolTip("更多操作")
+            more_btn.clicked.connect(
+                lambda _checked=False, sid=src.id, btn=more_btn: self._show_source_menu(
+                    sid, btn.mapToGlobal(btn.rect().bottomLeft())
+                )
+            )
+
+            rl.addWidget(name_lbl, 1)
+            rl.addWidget(cnt_lbl)
+            rl.addWidget(scan_btn)
+            rl.addWidget(more_btn)
+            self.source_list.setItemWidget(item, row_w)
+
             if self._active_source_id == src.id:
                 sel_s = idx
         if sel_s >= 0:
             self.source_list.setCurrentRow(sel_s)
         self.source_list.blockSignals(False)
-
-        self.scan_sel_btn.setEnabled(self._active_source_id is not None)
-        self.rm_src_btn.setEnabled(self._active_source_id is not None)
 
     def _refresh_track_list(self) -> None:
         cfg = self.workspace.load_config()
@@ -323,8 +352,6 @@ class MainWindow(QMainWindow):
         self.source_list.clearSelection()
         self.source_list.setCurrentRow(-1)
         self.source_list.blockSignals(False)
-        self.scan_sel_btn.setEnabled(False)
-        self.rm_src_btn.setEnabled(False)
         self._refresh_track_list()
 
     def _on_source_nav_changed(self, row: int) -> None:
@@ -338,8 +365,6 @@ class MainWindow(QMainWindow):
         self.view_list.clearSelection()
         self.view_list.setCurrentRow(-1)
         self.view_list.blockSignals(False)
-        self.scan_sel_btn.setEnabled(True)
-        self.rm_src_btn.setEnabled(True)
         self._refresh_track_list()
 
     def _on_selection_changed(self, ids: list[str]) -> None:
@@ -381,14 +406,56 @@ class MainWindow(QMainWindow):
         self._refresh_sidebar()
         self._run_scan_source(src.id)
 
-    def _on_scan_selected_source(self) -> None:
-        if self._active_source_id:
-            self._run_scan_source(self._active_source_id)
-
-    def _on_remove_source(self) -> None:
-        if not self._active_source_id:
+    def _on_source_context_menu(self, pos: QPoint) -> None:
+        item = self.source_list.itemAt(pos)
+        if not item:
             return
-        src = self.workspace.get_source(self._active_source_id)
+        sid = str(item.data(Qt.ItemDataRole.UserRole) or "")
+        if sid:
+            self._show_source_menu(sid, self.source_list.mapToGlobal(pos))
+
+    def _show_source_menu(self, source_id: str, global_pos: QPoint) -> None:
+        src = self.workspace.get_source(source_id)
+        if not src:
+            return
+        menu = QMenu(self)
+        act_scan = menu.addAction("扫描此源")
+        act_edit = menu.addAction("编辑源设置...")
+        act_open = menu.addAction("打开所在文件夹")
+        menu.addSeparator()
+        act_remove = menu.addAction("移除歌曲源")
+
+        chosen = menu.exec(global_pos)
+        if chosen is act_scan:
+            self._run_scan_source(source_id)
+        elif chosen is act_edit:
+            self._on_edit_source(source_id)
+        elif chosen is act_open:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(src.path))
+        elif chosen is act_remove:
+            self._on_remove_source_by_id(source_id)
+
+    def _on_edit_source(self, source_id: str) -> None:
+        src = self.workspace.get_source(source_id)
+        if not src:
+            return
+        old_path = src.path
+        old_recursive = src.recursive
+        dlg = SourceDialog(parent=self, name=src.name, path=src.path, recursive=src.recursive)
+        if not dlg.exec():
+            return
+        name, path, recursive = dlg.values()
+        src.name = name
+        src.path = str(path.resolve())
+        src.recursive = recursive
+        self.workspace.update_source(src)
+        self._refresh_sidebar()
+        self._update_heading()
+        if src.path != old_path or src.recursive != old_recursive:
+            self._run_scan_source(src.id)
+
+    def _on_remove_source_by_id(self, source_id: str) -> None:
+        src = self.workspace.get_source(source_id)
         if not src:
             return
         ans = QMessageBox.question(
@@ -401,8 +468,9 @@ class MainWindow(QMainWindow):
         if ans != QMessageBox.StandardButton.Yes:
             return
         self.workspace.remove_source(src.id)
-        self._active_source_id = None
-        self._active_view = "all"
+        if self._active_source_id == src.id:
+            self._active_source_id = None
+            self._active_view = "all"
         self._refresh_sidebar()
         self._refresh_track_list()
 

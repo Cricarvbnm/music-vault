@@ -539,6 +539,31 @@ class BatchTrackProposal:
         return ", ".join(parts)
 
 
+def format_traces_log(
+    traces: list[SourceExecutionTrace],
+    extra_notes: list[str] | None = None,
+) -> str:
+    """Format subprocess source execution traces and stderr logs for human inspection."""
+    blocks: list[str] = []
+    for t in traces:
+        if t.ok:
+            count_hint = f" · {len(t.result)} 条" if isinstance(t.result, list) else ""
+            header = f"[成功] {t.source_id} · {t.action} · {t.elapsed_ms} ms{count_hint}"
+            lines = [header]
+        else:
+            header = f"[失败] {t.source_id} · {t.action} · {t.elapsed_ms} ms · {t.error_code}"
+            lines = [header]
+            if t.error_message:
+                lines.append(f"  错误: {t.error_message}")
+        for err_ln in t.stderr_logs:
+            lines.append(f"  stderr: {err_ln}")
+        blocks.append("\n".join(lines))
+    for note in extra_notes or []:
+        if note and note.strip():
+            blocks.append(f"[提示] {note.strip()}")
+    return "\n\n".join(blocks) if blocks else "暂无执行日志。"
+
+
 def prepare_batch_proposals(
     workspace: Workspace,
     registry: SourceRegistry,
@@ -550,6 +575,7 @@ def prepare_batch_proposals(
     min_confidence: float = 0.65,
     cancel_event: threading.Event | None = None,
     progress_cb: Callable[[int, int, str], None] | None = None,
+    traces_out: list[SourceExecutionTrace] | None = None,
 ) -> list[BatchTrackProposal]:
     proposals: list[BatchTrackProposal] = []
     total = len(track_ids)
@@ -573,9 +599,13 @@ def prepare_batch_proposals(
 
         if (fill_metadata and need_meta_fields) or need_cover:
             cands, _traces = search_metadata_multi(registry, runner, query, cancel_event=cancel_event)
+            if traces_out is not None:
+                traces_out.extend(_traces)
             if cands:
                 best = cands[0]
                 detailed, _dt = fetch_metadata_detail(registry, runner, best, cancel_event=cancel_event)
+                if traces_out is not None and _dt is not None:
+                    traces_out.append(_dt)
                 prop.source_id = detailed.source_id
                 prop.confidence = detailed.score
                 prop.meta_candidate = detailed
@@ -588,9 +618,13 @@ def prepare_batch_proposals(
 
         if need_lyrics and not (cancel_event and cancel_event.is_set()):
             lcands, _ltraces = search_lyrics_multi(registry, runner, query, cancel_event=cancel_event)
+            if traces_out is not None:
+                traces_out.extend(_ltraces)
             if lcands:
                 lbest = lcands[0]
                 doc, _lt = fetch_lyrics_document(registry, runner, lbest, cancel_event=cancel_event)
+                if traces_out is not None:
+                    traces_out.append(_lt)
                 if doc.lines:
                     prop.lyrics_source_id = lbest.source_id
                     prop.lyrics_doc = doc

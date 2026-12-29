@@ -50,9 +50,13 @@ def test_ui_empty_scan_edit_and_dialogs(tmp_path: Path):
     scan_source(win.workspace, src.id)
     win._sync_and_refresh()
 
-    # Now track table page is active
+    # Now track table page is active and sidebar renders inline source row widgets
     assert win.track_list.stack.currentIndex() == 1
     assert win.track_list.table.rowCount() == 1
+    assert not hasattr(win, "scan_sel_btn")
+    assert not hasattr(win, "rm_src_btn")
+    assert win.source_list.count() == 1
+    assert win.source_list.itemWidget(win.source_list.item(0)) is not None
 
     # Select track, verify dirty tracking and save
     tid = win.workspace.list_track_ids()[0]
@@ -80,9 +84,15 @@ def test_ui_empty_scan_edit_and_dialogs(tmp_path: Path):
     mgr_dlg.close()
 
     scrape_dlg = ScrapeDialog(win.workspace, reg, tid, win.app_settings, initial_tab="metadata", parent=win)
+    assert scrape_dlg.meta_log_btn is not None
+    assert scrape_dlg.meta_log_view is not None
+    assert scrape_dlg.lyr_log_btn is not None
+    assert scrape_dlg.lyr_log_view is not None
     scrape_dlg.close()
 
     batch_dlg = BatchScrapeDialog(win.workspace, reg, [tid], win.app_settings, parent=win)
+    assert batch_dlg.log_btn is not None
+    assert batch_dlg.log_view is not None
     batch_dlg.close()
 
     win.close()

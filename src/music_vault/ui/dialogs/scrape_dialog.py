@@ -38,11 +38,12 @@ from ...sources.matcher import (
     download_cover_bytes,
     fetch_lyrics_document,
     fetch_metadata_detail,
+    format_traces_log,
     merge_lyrics_translations_into_doc,
     search_lyrics_multi,
     search_metadata_multi,
 )
-from ...sources.models import LyricsCandidate, MetadataCandidate, SearchQuery
+from ...sources.models import LyricsCandidate, MetadataCandidate, SearchQuery, SourceExecutionTrace
 from ...sources.registry import SourceRegistry
 from ...sources.runner import SourceRunner
 from ...storage.paths import AppSettings
@@ -79,6 +80,10 @@ class ScrapeDialog(QDialog):
 
         self._lyrics_candidates: list[LyricsCandidate] = []
         self._active_lyrics_doc: LyricsDocument | None = None
+        self._meta_traces: list[SourceExecutionTrace] = []
+        self._meta_notes: list[str] = []
+        self._lyr_traces: list[SourceExecutionTrace] = []
+        self._lyr_notes: list[str] = []
 
         self.setWindowTitle(f"在线刮削 - {self.meta.title}")
         self.resize(1040, 680)
@@ -127,6 +132,9 @@ class ScrapeDialog(QDialog):
         self.meta_status = QLabel("点击「搜索元数据」开始查询")
         self.meta_status.setObjectName("mutedText")
         src_row.addWidget(self.meta_status)
+        self.meta_log_btn = QPushButton("执行日志")
+        self.meta_log_btn.clicked.connect(lambda: self.meta_log_view.setVisible(not self.meta_log_view.isVisible()))
+        src_row.addWidget(self.meta_log_btn)
         layout.addLayout(src_row)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -178,6 +186,13 @@ class ScrapeDialog(QDialog):
         splitter.setSizes([360, 620])
         layout.addWidget(splitter, 1)
 
+        self.meta_log_view = QPlainTextEdit()
+        self.meta_log_view.setReadOnly(True)
+        self.meta_log_view.setMaximumHeight(150)
+        self.meta_log_view.setPlaceholderText("执行日志与源错误详情...")
+        self.meta_log_view.setVisible(False)
+        layout.addWidget(self.meta_log_view)
+
         self.tabs.addTab(tab, "元数据与封面")
 
     def _build_lyrics_tab(self) -> None:
@@ -214,6 +229,9 @@ class ScrapeDialog(QDialog):
         self.lyr_status = QLabel("点击「搜索歌词」开始查询")
         self.lyr_status.setObjectName("mutedText")
         src_row.addWidget(self.lyr_status)
+        self.lyr_log_btn = QPushButton("执行日志")
+        self.lyr_log_btn.clicked.connect(lambda: self.lyr_log_view.setVisible(not self.lyr_log_view.isVisible()))
+        src_row.addWidget(self.lyr_log_btn)
         layout.addLayout(src_row)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -246,7 +264,35 @@ class ScrapeDialog(QDialog):
         splitter.setSizes([360, 620])
         layout.addWidget(splitter, 1)
 
+        self.lyr_log_view = QPlainTextEdit()
+        self.lyr_log_view.setReadOnly(True)
+        self.lyr_log_view.setMaximumHeight(150)
+        self.lyr_log_view.setPlaceholderText("执行日志与源错误详情...")
+        self.lyr_log_view.setVisible(False)
+        layout.addWidget(self.lyr_log_view)
+
         self.tabs.addTab(tab, "歌词与翻译")
+
+    @staticmethod
+    def _set_log_button_state(btn: QPushButton, error_count: int) -> None:
+        if error_count > 0:
+            btn.setObjectName("warnBtn")
+            btn.setText(f"查看日志 ({error_count} 错误)")
+        else:
+            btn.setObjectName("")
+            btn.setText("执行日志")
+        btn.style().unpolish(btn)
+        btn.style().polish(btn)
+
+    def _refresh_meta_log(self) -> None:
+        self.meta_log_view.setPlainText(format_traces_log(self._meta_traces, self._meta_notes))
+        err_cnt = sum(1 for t in self._meta_traces if not t.ok)
+        self._set_log_button_state(self.meta_log_btn, err_cnt)
+
+    def _refresh_lyr_log(self) -> None:
+        self.lyr_log_view.setPlainText(format_traces_log(self._lyr_traces, self._lyr_notes))
+        err_cnt = sum(1 for t in self._lyr_traces if not t.ok)
+        self._set_log_button_state(self.lyr_log_btn, err_cnt)
 
     def _spawn(self, fn: Any, on_ok: Any, on_err: Any) -> None:
         w = WorkerThread(fn)
@@ -289,8 +335,13 @@ class ScrapeDialog(QDialog):
             self.meta_search_btn.setEnabled(True)
             cands, traces = res
             self._meta_candidates = cands
+            self._meta_traces = list(traces)
+            self._meta_notes = []
             errs = [t for t in traces if not t.ok]
             self.meta_status.setText(f"找到 {len(cands)} 条候选" + (f"（{len(errs)} 个源出错）" if errs else ""))
+            self._refresh_meta_log()
+            if errs and len(errs) == len(traces):
+                self.meta_log_view.setVisible(True)
             for c in cands:
                 dur = format_duration(c.duration_ms) if c.duration_ms else "—"
                 artist_str = " / ".join(c.artists) or "未知"
@@ -322,8 +373,9 @@ class ScrapeDialog(QDialog):
         self._populate_diff_table(cand)
 
         def _work():
-            detailed, _dt = fetch_metadata_detail(self.registry, self.runner, cand, cancel_event=self._cancel)
+            detailed, dt = fetch_metadata_detail(self.registry, self.runner, cand, cancel_event=self._cancel)
             cov_bytes = None
+            cov_err = ""
             if detailed.cover_url:
                 try:
                     cov_bytes = download_cover_bytes(
@@ -331,12 +383,19 @@ class ScrapeDialog(QDialog):
                         headers=detailed.cover_headers,
                         proxy_url=self.app_settings.proxy_url,
                     )
-                except Exception:
+                except Exception as exc:
                     cov_bytes = None
-            return detailed, cov_bytes
+                    cov_err = f"封面下载失败 ({detailed.cover_url}): {exc}"
+            return detailed, cov_bytes, dt, cov_err
 
         def _ok(res) -> None:
-            detailed, cov_bytes = res
+            detailed, cov_bytes, dt, cov_err = res
+            if dt is not None:
+                self._meta_traces.append(dt)
+            if cov_err:
+                self._meta_notes.append(cov_err)
+            if dt is not None or cov_err:
+                self._refresh_meta_log()
             if self._active_meta_cand is None or self._active_meta_cand.id != cand.id:
                 return
             self._active_meta_cand = detailed
@@ -442,8 +501,13 @@ class ScrapeDialog(QDialog):
             self.lyr_search_btn.setEnabled(True)
             cands, traces = res
             self._lyrics_candidates = cands
+            self._lyr_traces = list(traces)
+            self._lyr_notes = []
             errs = [t for t in traces if not t.ok]
             self.lyr_status.setText(f"找到 {len(cands)} 条候选" + (f"（{len(errs)} 个源出错）" if errs else ""))
+            self._refresh_lyr_log()
+            if errs and len(errs) == len(traces):
+                self.lyr_log_view.setVisible(True)
             for c in cands:
                 dur = format_duration(c.duration_ms) if c.duration_ms else "—"
                 tags = []
@@ -479,6 +543,8 @@ class ScrapeDialog(QDialog):
 
         def _ok(res) -> None:
             doc, trace = res
+            self._lyr_traces.append(trace)
+            self._refresh_lyr_log()
             if not trace.ok:
                 self.lyr_preview.setPlainText(f"获取失败：{trace.error_code} {trace.error_message}")
                 return

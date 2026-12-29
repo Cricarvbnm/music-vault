@@ -42,9 +42,11 @@ def _search_lyrics(payload: dict[str, Any], settings: dict[str, Any], context: d
     with _make_client(context) as client:
         resp = client.get(f"{base}/api/search", params=params)
         if resp.status_code == 404:
+            print(f"[lrclib] GET /api/search -> 404 (0 items)", file=sys.stderr, flush=True)
             return []
         resp.raise_for_status()
         items = resp.json() or []
+    print(f"[lrclib] GET /api/search -> {resp.status_code} ({len(items)} items)", file=sys.stderr, flush=True)
 
     results: list[dict[str, Any]] = []
     for item in items[:15]:

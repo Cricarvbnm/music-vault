@@ -18,11 +18,12 @@ from music_vault.sources.matcher import (
     compute_metadata_diff,
     fetch_lyrics_document,
     fetch_metadata_detail,
+    format_traces_log,
     prepare_batch_proposals,
     search_lyrics_multi,
     search_metadata_multi,
 )
-from music_vault.sources.models import SearchQuery
+from music_vault.sources.models import SearchQuery, SourceExecutionTrace
 from music_vault.sources.registry import SourceRegistry
 from music_vault.sources.runner import SourceRunner
 from music_vault.storage.workspace import Workspace
@@ -216,13 +217,36 @@ def test_registry_builtins_secrets_priority_and_delete_guard(tmp_path: Path):
 
 
 class _MockAPIHandler(BaseHTTPRequestHandler):
+    flaky_hits = 0
+
     def log_message(self, format: str, *args) -> None:  # noqa: A002
         return
 
     def do_GET(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
         qs = parse_qs(parsed.query)
-        if parsed.path == "/ws/2/recording":
+        if parsed.path == "/ws-flaky/2/recording":
+            type(self).flaky_hits += 1
+            if type(self).flaky_hits == 1:
+                self.send_response(503)
+                self.send_header("Retry-After", "0")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            body = json.dumps(
+                {
+                    "recordings": [
+                        {
+                            "id": "mb-rec-retry",
+                            "title": "RetrySong",
+                            "length": 180000,
+                            "artist-credit": [{"name": "Tester"}],
+                        }
+                    ]
+                }
+            ).encode("utf-8")
+            self._send(200, "application/json", body)
+        elif parsed.path == "/ws/2/recording":
             body = json.dumps(
                 {
                     "recordings": [
@@ -386,6 +410,64 @@ def test_builtin_sources_end_to_end_and_safe_fill_empty_batch(tmp_path: Path):
             reloaded2 = ws.load_track_meta("trk_1")
             assert reloaded2.album == "My Custom Album"
             assert reloaded2.genres == ["Rock"]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_format_traces_log_and_musicbrainz_503_retry(tmp_path: Path):
+    formatted = format_traces_log(
+        [
+            SourceExecutionTrace(
+                source_id="builtin.itunes",
+                action="searchMetadata",
+                ok=True,
+                elapsed_ms=120,
+                result=[{"id": "1"}, {"id": "2"}],
+                stderr_logs=["[itunes] 200 OK"],
+            ),
+            SourceExecutionTrace(
+                source_id="builtin.musicbrainz",
+                action="searchMetadata",
+                ok=False,
+                elapsed_ms=500,
+                error_code="HTTP_503",
+                error_message="Service Temporarily Unavailable",
+                stderr_logs=["[musicbrainz] retrying"],
+            ),
+        ],
+        extra_notes=["cover download warning"],
+    )
+    assert "[成功] builtin.itunes · searchMetadata · 120 ms · 2 条" in formatted
+    assert "[失败] builtin.musicbrainz · searchMetadata · 500 ms · HTTP_503" in formatted
+    assert "Service Temporarily Unavailable" in formatted
+    assert "stderr: [musicbrainz] retrying" in formatted
+    assert "cover download warning" in formatted
+
+    _MockAPIHandler.flaky_hits = 0
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _MockAPIHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        reg = SourceRegistry(sources_dir=tmp_path / "sources", secrets_path=tmp_path / "secrets.json")
+        reg.save_source_settings(
+            "builtin.musicbrainz",
+            {"baseUrl": f"http://127.0.0.1:{port}/ws-flaky/2", "coverArtBaseUrl": f"http://127.0.0.1:{port}/caa"},
+        )
+        with SourceRunner() as runner:
+            mb = reg.get_source("builtin.musicbrainz")
+            assert mb is not None
+            trace = runner.invoke(
+                mb,
+                "searchMetadata",
+                {"title": "RetrySong", "artist": "", "artists": [], "album": "", "keyword": "RetrySong"},
+                settings=reg.get_effective_settings("builtin.musicbrainz"),
+            )
+            assert trace.ok
+            assert _MockAPIHandler.flaky_hits == 2
+            assert any("503" in ln and "retrying" in ln for ln in trace.stderr_logs)
+            assert trace.result[0]["id"] == "mb-rec-retry"
     finally:
         server.shutdown()
         server.server_close()
