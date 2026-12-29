@@ -1,4 +1,4 @@
-"""Offscreen PySide6 smoke tests for the modern 3-pane UI."""
+"""Offscreen PySide6 smoke tests for the redesigned 3-pane UI."""
 
 import os
 import subprocess
@@ -6,6 +6,8 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QItemSelectionModel, Qt
+from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QApplication
 
 from music_vault.audio.ffmpeg_tools import resolve_ffmpeg
@@ -17,19 +19,12 @@ from music_vault.ui.dialogs.scrape_dialog import ScrapeDialog
 from music_vault.ui.dialogs.settings_dialog import SettingsDialog
 from music_vault.ui.dialogs.source_manager_dialog import SourceManagerDialog
 from music_vault.ui.main_window import MainWindow
+from music_vault.ui.theme import apply_theme
+from music_vault.ui.widgets.cover_card import CoverCard
+from music_vault.ui.widgets.inspector import format_lyric_ts, parse_lyric_ts
 
 
-def test_ui_empty_scan_edit_and_dialogs(tmp_path: Path):
-    app = QApplication.instance() or QApplication([])
-    ws_dir = tmp_path / "ws"
-    win = MainWindow(initial_workspace=ws_dir)
-
-    # Empty state shows onboarding page
-    assert win.track_list.stack.currentIndex() == 0
-
-    # Add source & scan a synthetic MP3
-    src_dir = tmp_path / "music"
-    src_dir.mkdir()
+def _make_audio(path: Path, freq: int = 440) -> None:
     subprocess.run(
         [
             resolve_ffmpeg(),
@@ -38,39 +33,141 @@ def test_ui_empty_scan_edit_and_dialogs(tmp_path: Path):
             "-f",
             "lavfi",
             "-i",
-            "sine=frequency=440:duration=1.0",
+            f"sine=frequency={freq}:duration=1.0",
             "-ar",
             "44100",
-            str(src_dir / "Track A - Artist A.mp3"),
+            str(path),
         ],
         check=True,
         capture_output=True,
     )
+
+
+def test_lyric_timestamp_helpers():
+    assert format_lyric_ts(0) == "00:00.00"
+    assert format_lyric_ts(12_450) == "00:12.45"
+    assert format_lyric_ts(125_990) == "02:05.99"
+    assert parse_lyric_ts("00:12.45") == 12_450
+    assert parse_lyric_ts("[01:02.345]") == 62_345
+    assert parse_lyric_ts("12400") == 12_400
+    assert parse_lyric_ts("bad") == 0
+
+
+def test_cover_card_state():
+    app = QApplication.instance() or QApplication([])
+    apply_theme(app)
+    card = CoverCard()
+    assert not card.has_cover
+    assert not card.clear_btn.isEnabled()
+
+    img = QImage(32, 32, QImage.Format.Format_ARGB32)
+    img.fill(QColor("#3b82f6"))
+    from PySide6.QtCore import QBuffer, QIODevice
+
+    buf = QBuffer()
+    buf.open(QIODevice.OpenModeFlag.WriteOnly)
+    img.save(buf, "PNG")
+    card.set_cover_bytes(bytes(buf.data()))
+    assert card.has_cover
+    assert card.clear_btn.isEnabled()
+
+    card.set_cover_bytes(None)
+    assert not card.has_cover
+    assert not card.clear_btn.isEnabled()
+    card.close()
+
+
+def test_ui_empty_scan_edit_and_dialogs(tmp_path: Path):
+    app = QApplication.instance() or QApplication([])
+    apply_theme(app)
+    ws_dir = tmp_path / "ws"
+    win = MainWindow(initial_workspace=ws_dir)
+
+    # Empty state shows onboarding page
+    assert win.track_list.stack.currentIndex() == 0
+    assert not win.export_btn.isEnabled()
+    assert not win.batch_scrape_btn.isEnabled()
+
+    # Add source & scan two synthetic MP3s
+    src_dir = tmp_path / "music"
+    src_dir.mkdir()
+    _make_audio(src_dir / "Track A - Artist A.mp3", freq=440)
+    _make_audio(src_dir / "Track B - Artist B.mp3", freq=523)
     src = win.workspace.add_source("Demo Source", src_dir)
     scan_source(win.workspace, src.id)
     win._sync_and_refresh()
 
     # Now track table page is active and sidebar renders inline source row widgets
     assert win.track_list.stack.currentIndex() == 1
-    assert win.track_list.table.rowCount() == 1
+    assert win.track_list.table.rowCount() == 2
+    assert win.export_btn.isEnabled()
+    assert win.batch_scrape_btn.isEnabled()
     assert not hasattr(win, "scan_sel_btn")
     assert not hasattr(win, "rm_src_btn")
     assert win.source_list.count() == 1
     assert win.source_list.itemWidget(win.source_list.item(0)) is not None
 
-    # Select track, verify dirty tracking and save
+    # Select track, verify dirty tracking, save button gating, and save
     tid = win.workspace.list_track_ids()[0]
     win.inspector.load_track(win.workspace, tid)
+    assert win.inspector.stack.currentIndex() == 1
     assert not win.inspector.is_dirty
+    assert not win.inspector.save_btn.isEnabled()
     win.inspector.edit_album.setText("New Album")
     assert win.inspector.is_dirty
+    assert win.inspector.save_btn.isEnabled()
     assert win.inspector.save() is True
     assert not win.inspector.is_dirty
+    assert not win.inspector.save_btn.isEnabled()
     assert win.workspace.load_track_meta(tid).album == "New Album"
 
-    # Dialog smoke tests
+    # Switching translation language preserves unsaved lyric edits
+    win.inspector._add_lyric_row()
+    win.inspector.lyrics_table.item(0, 0).setText("00:05.00")
+    win.inspector.lyrics_table.item(0, 1).setText("Hello world")
+    win.inspector.lyrics_table.item(0, 2).setText("你好世界")
+    win.inspector.trans_lang_combo.setCurrentText("en")
+    win.inspector.trans_lang_combo.setCurrentText("zh")
+    assert win.inspector.lyrics_table.rowCount() == 1
+    assert win.inspector.lyrics_table.item(0, 1).text() == "Hello world"
+    assert win.inspector.lyrics_table.item(0, 2).text() == "你好世界"
+    win.inspector.revert()
+
+    # Verify column sorting works across all columns without recursion errors
+    for col in range(win.track_list.table.columnCount()):
+        win.track_list.table.sortItems(col, Qt.SortOrder.AscendingOrder)
+        win.track_list.table.sortItems(col, Qt.SortOrder.DescendingOrder)
+    assert len(win.track_list.visible_track_ids()) == 2
+
+    # Multi-select switches inspector to summary panel (page 2), single-select returns to page 1
+    sel_model = win.track_list.table.selectionModel()
+    model = win.track_list.table.model()
+    win.track_list.table.clearSelection()
+    for r in (0, 1):
+        sel_model.select(
+            model.index(r, 0),
+            QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows,
+        )
+    app.processEvents()
+    assert win.inspector.stack.currentIndex() == 2
+    win.track_list.table.selectRow(0)
+    app.processEvents()
+    assert win.inspector.stack.currentIndex() == 1
+
+    # ExportProfilesDialog readable labels & conditional disabling
     exp_dlg = ExportProfilesDialog(win.workspace, parent=win)
     assert "MyMusic" in exp_dlg.preview_lbl.text()
+    idx_none_loud = exp_dlg.loud_combo.findData("none")
+    exp_dlg.loud_combo.setCurrentIndex(idx_none_loud)
+    assert not exp_dlg.lufs_spin.isEnabled()
+    assert not exp_dlg.tp_spin.isEnabled()
+    idx_none_lyr = exp_dlg.lyr_mode_combo.findData("none")
+    exp_dlg.lyr_mode_combo.setCurrentIndex(idx_none_lyr)
+    assert not exp_dlg.lyr_tpl_combo.isEnabled()
+    assert not exp_dlg.lyr_lang_edit.isEnabled()
+    idx_pt = exp_dlg.fmt_combo.findData("passthrough")
+    exp_dlg.fmt_combo.setCurrentIndex(idx_pt)
+    assert not exp_dlg.sr_spin.isEnabled()
     exp_dlg.close()
 
     set_dlg = SettingsDialog(win.workspace, win.app_settings, parent=win)

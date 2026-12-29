@@ -48,6 +48,7 @@ from ...sources.registry import SourceRegistry
 from ...sources.runner import SourceRunner
 from ...storage.paths import AppSettings
 from ...storage.workspace import Workspace
+from ..icons import make_icon, rounded_pixmap
 from ..workers import WorkerThread
 
 
@@ -86,14 +87,25 @@ class ScrapeDialog(QDialog):
         self._lyr_notes: list[str] = []
 
         self.setWindowTitle(f"在线刮削 - {self.meta.title}")
-        self.resize(1040, 680)
+        self.resize(1060, 700)
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(10)
+
         self.tabs = QTabWidget()
         layout.addWidget(self.tabs, 1)
 
         self._build_metadata_tab()
         self._build_lyrics_tab()
+
+        footer = QHBoxLayout()
+        footer.addStretch(1)
+        close_btn = QPushButton("关闭")
+        close_btn.setMinimumWidth(84)
+        close_btn.clicked.connect(self.close)
+        footer.addWidget(close_btn)
+        layout.addLayout(footer)
 
         if initial_tab == "lyrics":
             self.tabs.setCurrentIndex(1)
@@ -101,10 +113,18 @@ class ScrapeDialog(QDialog):
     def _build_metadata_tab(self) -> None:
         tab = QWidget()
         layout = QVBoxLayout(tab)
+        layout.setContentsMargins(0, 10, 0, 0)
         layout.setSpacing(8)
+
+        search_card = QWidget()
+        search_card.setObjectName("panelCard")
+        sc_l = QVBoxLayout(search_card)
+        sc_l.setContentsMargins(12, 10, 12, 10)
+        sc_l.setSpacing(8)
 
         q = build_query_from_meta(self.meta)
         q_row = QHBoxLayout()
+        q_row.setSpacing(8)
         self.meta_title_edit = QLineEdit(q.title)
         self.meta_artist_edit = QLineEdit("")
         self.meta_artist_edit.setPlaceholderText("可选，留空搜索范围更广")
@@ -113,20 +133,24 @@ class ScrapeDialog(QDialog):
         for le in (self.meta_title_edit, self.meta_artist_edit, self.meta_album_edit):
             le.setClearButtonEnabled(True)
             le.returnPressed.connect(self._on_search_metadata)
-        self.meta_search_btn = QPushButton("搜索元数据")
+        self.meta_search_btn = QPushButton(" 搜索元数据")
         self.meta_search_btn.setObjectName("primaryBtn")
+        self.meta_search_btn.setIcon(make_icon("search", "#ffffff", 13))
         self.meta_search_btn.clicked.connect(self._on_search_metadata)
-        q_row.addWidget(QLabel("标题:"))
+        q_row.addWidget(QLabel("标题"))
         q_row.addWidget(self.meta_title_edit, 2)
-        q_row.addWidget(QLabel("艺术家:"))
+        q_row.addWidget(QLabel("艺术家"))
         q_row.addWidget(self.meta_artist_edit, 2)
-        q_row.addWidget(QLabel("专辑:"))
+        q_row.addWidget(QLabel("专辑"))
         q_row.addWidget(self.meta_album_edit, 1)
         q_row.addWidget(self.meta_search_btn)
-        layout.addLayout(q_row)
+        sc_l.addLayout(q_row)
 
         src_row = QHBoxLayout()
-        src_row.addWidget(QLabel("参与源:"))
+        src_row.setSpacing(12)
+        src_lbl = QLabel("参与源")
+        src_lbl.setObjectName("mutedText")
+        src_row.addWidget(src_lbl)
         self._meta_source_checks: dict[str, QCheckBox] = {}
         for s in self.registry.list_sources(capability="metadata"):
             cb = QCheckBox(s.manifest.name)
@@ -138,35 +162,48 @@ class ScrapeDialog(QDialog):
         self.meta_status.setObjectName("mutedText")
         src_row.addWidget(self.meta_status)
         self.meta_log_btn = QPushButton("执行日志")
-        self.meta_log_btn.clicked.connect(lambda: self.meta_log_view.setVisible(not self.meta_log_view.isVisible()))
+        self.meta_log_btn.clicked.connect(
+            lambda: self.meta_log_view.setVisible(not self.meta_log_view.isVisible())
+        )
         src_row.addWidget(self.meta_log_btn)
-        layout.addLayout(src_row)
+        sc_l.addLayout(src_row)
+        layout.addWidget(search_card)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self.meta_cand_list = QListWidget()
+        self.meta_cand_list.setSpacing(3)
         self.meta_cand_list.currentRowChanged.connect(self._on_meta_cand_selected)
         splitter.addWidget(self.meta_cand_list)
 
         right = QWidget()
         rl = QVBoxLayout(right)
-        rl.setContentsMargins(8, 0, 0, 0)
+        rl.setContentsMargins(10, 0, 0, 0)
         rl.setSpacing(8)
 
-        cov_row = QHBoxLayout()
-        self.cand_cover_lbl = QLabel("无封面预览")
-        self.cand_cover_lbl.setFixedSize(92, 92)
+        cov_card = QWidget()
+        cov_card.setObjectName("panelCard")
+        cov_row = QHBoxLayout(cov_card)
+        cov_row.setContentsMargins(10, 8, 12, 8)
+        cov_row.setSpacing(12)
+        self.cand_cover_lbl = QLabel("无封面")
+        self.cand_cover_lbl.setFixedSize(76, 76)
         self.cand_cover_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.cand_cover_lbl.setStyleSheet("border: 1px solid #303647; border-radius: 6px; color: #8b94a8;")
+        self.cand_cover_lbl.setStyleSheet(
+            "background-color: #1f2431; border: 1px solid #2d3548; border-radius: 8px; color: #7e89a2; font-size: 11px;"
+        )
         self.cand_detail_lbl = QLabel("选择左侧候选查看逐字段对比")
         self.cand_detail_lbl.setWordWrap(True)
         cov_row.addWidget(self.cand_cover_lbl)
         cov_row.addWidget(self.cand_detail_lbl, 1)
-        rl.addLayout(cov_row)
+        rl.addWidget(cov_card)
 
         self.diff_table = QTableWidget(0, 4)
         self.diff_table.setHorizontalHeaderLabels(["应用", "字段", "当前值", "候选值"])
         self.diff_table.verticalHeader().setVisible(False)
+        self.diff_table.verticalHeader().setDefaultSectionSize(32)
+        self.diff_table.setAlternatingRowColors(True)
         hdr = self.diff_table.horizontalHeader()
+        hdr.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
@@ -178,8 +215,9 @@ class ScrapeDialog(QDialog):
         sel_empty_btn.clicked.connect(lambda: self._select_diff_mode("empty"))
         sel_all_btn = QPushButton("全选候选")
         sel_all_btn.clicked.connect(lambda: self._select_diff_mode("all"))
-        self.apply_meta_btn = QPushButton("应用勾选元数据")
+        self.apply_meta_btn = QPushButton(" 应用勾选元数据")
         self.apply_meta_btn.setObjectName("primaryBtn")
+        self.apply_meta_btn.setIcon(make_icon("check", "#ffffff", 13))
         self.apply_meta_btn.setEnabled(False)
         self.apply_meta_btn.clicked.connect(self._on_apply_metadata)
         btn_row.addWidget(sel_empty_btn)
@@ -188,12 +226,13 @@ class ScrapeDialog(QDialog):
         btn_row.addWidget(self.apply_meta_btn)
         rl.addLayout(btn_row)
         splitter.addWidget(right)
-        splitter.setSizes([360, 620])
+        splitter.setSizes([370, 630])
         layout.addWidget(splitter, 1)
 
         self.meta_log_view = QPlainTextEdit()
+        self.meta_log_view.setObjectName("monoEdit")
         self.meta_log_view.setReadOnly(True)
-        self.meta_log_view.setMaximumHeight(150)
+        self.meta_log_view.setMaximumHeight(130)
         self.meta_log_view.setPlaceholderText("执行日志与源错误详情...")
         self.meta_log_view.setVisible(False)
         layout.addWidget(self.meta_log_view)
@@ -203,10 +242,18 @@ class ScrapeDialog(QDialog):
     def _build_lyrics_tab(self) -> None:
         tab = QWidget()
         layout = QVBoxLayout(tab)
+        layout.setContentsMargins(0, 10, 0, 0)
         layout.setSpacing(8)
+
+        search_card = QWidget()
+        search_card.setObjectName("panelCard")
+        sc_l = QVBoxLayout(search_card)
+        sc_l.setContentsMargins(12, 10, 12, 10)
+        sc_l.setSpacing(8)
 
         q = build_query_from_meta(self.meta)
         q_row = QHBoxLayout()
+        q_row.setSpacing(8)
         self.lyr_title_edit = QLineEdit(q.title)
         self.lyr_artist_edit = QLineEdit("")
         self.lyr_artist_edit.setPlaceholderText("可选，留空搜索范围更广")
@@ -215,20 +262,24 @@ class ScrapeDialog(QDialog):
         for le in (self.lyr_title_edit, self.lyr_artist_edit, self.lyr_album_edit):
             le.setClearButtonEnabled(True)
             le.returnPressed.connect(self._on_search_lyrics)
-        self.lyr_search_btn = QPushButton("搜索歌词")
+        self.lyr_search_btn = QPushButton(" 搜索歌词")
         self.lyr_search_btn.setObjectName("primaryBtn")
+        self.lyr_search_btn.setIcon(make_icon("search", "#ffffff", 13))
         self.lyr_search_btn.clicked.connect(self._on_search_lyrics)
-        q_row.addWidget(QLabel("标题:"))
+        q_row.addWidget(QLabel("标题"))
         q_row.addWidget(self.lyr_title_edit, 2)
-        q_row.addWidget(QLabel("艺术家:"))
+        q_row.addWidget(QLabel("艺术家"))
         q_row.addWidget(self.lyr_artist_edit, 2)
-        q_row.addWidget(QLabel("专辑:"))
+        q_row.addWidget(QLabel("专辑"))
         q_row.addWidget(self.lyr_album_edit, 1)
         q_row.addWidget(self.lyr_search_btn)
-        layout.addLayout(q_row)
+        sc_l.addLayout(q_row)
 
         src_row = QHBoxLayout()
-        src_row.addWidget(QLabel("参与源:"))
+        src_row.setSpacing(12)
+        src_lbl = QLabel("参与源")
+        src_lbl.setObjectName("mutedText")
+        src_row.addWidget(src_lbl)
         self._lyr_source_checks: dict[str, QCheckBox] = {}
         for s in self.registry.list_sources(capability="lyrics"):
             cb = QCheckBox(s.manifest.name)
@@ -240,20 +291,25 @@ class ScrapeDialog(QDialog):
         self.lyr_status.setObjectName("mutedText")
         src_row.addWidget(self.lyr_status)
         self.lyr_log_btn = QPushButton("执行日志")
-        self.lyr_log_btn.clicked.connect(lambda: self.lyr_log_view.setVisible(not self.lyr_log_view.isVisible()))
+        self.lyr_log_btn.clicked.connect(
+            lambda: self.lyr_log_view.setVisible(not self.lyr_log_view.isVisible())
+        )
         src_row.addWidget(self.lyr_log_btn)
-        layout.addLayout(src_row)
+        sc_l.addLayout(src_row)
+        layout.addWidget(search_card)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self.lyr_cand_list = QListWidget()
+        self.lyr_cand_list.setSpacing(3)
         self.lyr_cand_list.currentRowChanged.connect(self._on_lyr_cand_selected)
         splitter.addWidget(self.lyr_cand_list)
 
         right = QWidget()
         rl = QVBoxLayout(right)
-        rl.setContentsMargins(8, 0, 0, 0)
+        rl.setContentsMargins(10, 0, 0, 0)
         rl.setSpacing(8)
         self.lyr_preview = QPlainTextEdit()
+        self.lyr_preview.setObjectName("monoEdit")
         self.lyr_preview.setReadOnly(True)
         self.lyr_preview.setPlaceholderText("选择左侧歌词候选以预览...")
         rl.addWidget(self.lyr_preview, 1)
@@ -263,20 +319,22 @@ class ScrapeDialog(QDialog):
         self.merge_lyr_btn = QPushButton("仅合并缺失翻译")
         self.merge_lyr_btn.setEnabled(False)
         self.merge_lyr_btn.clicked.connect(lambda: self._on_apply_lyrics(merge_only=True))
-        self.apply_lyr_btn = QPushButton("覆盖写入歌词")
+        self.apply_lyr_btn = QPushButton(" 覆盖写入歌词")
         self.apply_lyr_btn.setObjectName("primaryBtn")
+        self.apply_lyr_btn.setIcon(make_icon("check", "#ffffff", 13))
         self.apply_lyr_btn.setEnabled(False)
         self.apply_lyr_btn.clicked.connect(lambda: self._on_apply_lyrics(merge_only=False))
         btn_row.addWidget(self.merge_lyr_btn)
         btn_row.addWidget(self.apply_lyr_btn)
         rl.addLayout(btn_row)
         splitter.addWidget(right)
-        splitter.setSizes([360, 620])
+        splitter.setSizes([370, 630])
         layout.addWidget(splitter, 1)
 
         self.lyr_log_view = QPlainTextEdit()
+        self.lyr_log_view.setObjectName("monoEdit")
         self.lyr_log_view.setReadOnly(True)
-        self.lyr_log_view.setMaximumHeight(150)
+        self.lyr_log_view.setMaximumHeight(130)
         self.lyr_log_view.setPlaceholderText("执行日志与源错误详情...")
         self.lyr_log_view.setVisible(False)
         layout.addWidget(self.lyr_log_view)
@@ -418,9 +476,7 @@ class ScrapeDialog(QDialog):
             if cov_bytes:
                 pix = QPixmap()
                 if pix.loadFromData(cov_bytes):
-                    self.cand_cover_lbl.setPixmap(
-                        pix.scaled(90, 90, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-                    )
+                    self.cand_cover_lbl.setPixmap(rounded_pixmap(pix, size=74, radius=7))
                     self.cand_cover_lbl.setText("")
             else:
                 self.cand_cover_lbl.setText("无封面")
@@ -442,9 +498,13 @@ class ScrapeDialog(QDialog):
             self.diff_table.setItem(idx, 0, chk)
             self.diff_table.setItem(idx, 1, QTableWidgetItem(d.label))
             cur_item = QTableWidgetItem(d.current_display or "（空）")
+            if not d.current_display:
+                cur_item.setForeground(QColor("#6b7690"))
             cand_item = QTableWidgetItem(d.candidate_display or "（空）")
             if d.is_different and d.has_candidate_value:
-                cand_item.setForeground(QColor("#7dd3fc") if d.is_current_empty else QColor("#fbbf24"))
+                cand_item.setForeground(QColor("#60a5fa") if d.is_current_empty else QColor("#fbbf24"))
+            elif not d.has_candidate_value:
+                cand_item.setForeground(QColor("#6b7690"))
             self.diff_table.setItem(idx, 2, cur_item)
             self.diff_table.setItem(idx, 3, cand_item)
         self.apply_meta_btn.setEnabled(True)
@@ -522,8 +582,7 @@ class ScrapeDialog(QDialog):
                 self.lyr_log_view.setVisible(True)
             for c in cands:
                 dur = format_duration(c.duration_ms) if c.duration_ms else "—"
-                tags = []
-                tags.append("同步" if c.has_synced else "纯文本")
+                tags = ["同步" if c.has_synced else "纯文本"]
                 if c.has_translation:
                     tags.append("含译文")
                 text = (

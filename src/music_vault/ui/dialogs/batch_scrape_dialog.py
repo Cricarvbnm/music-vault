@@ -35,6 +35,7 @@ from ...sources.registry import SourceRegistry
 from ...sources.runner import SourceRunner
 from ...storage.paths import AppSettings
 from ...storage.workspace import Workspace
+from ..icons import make_icon
 from ..workers import WorkerThread
 
 
@@ -62,16 +63,28 @@ class BatchScrapeDialog(QDialog):
         self._notes: list[str] = []
 
         self.setWindowTitle(f"安全批量刮削（仅补齐空字段） - {len(track_ids)} 首曲目")
-        self.resize(900, 560)
+        self.resize(920, 600)
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 14, 16, 14)
         layout.setSpacing(10)
 
+        # Info banner
+        banner = QWidget()
+        banner.setObjectName("infoBanner")
+        bl = QHBoxLayout(banner)
+        bl.setContentsMargins(12, 8, 12, 8)
         tip = QLabel("安全模式：仅补齐曲目中当前为空的字段、缺失封面与缺失歌词；已有值强制锁定不覆盖。")
-        tip.setObjectName("mutedText")
-        layout.addWidget(tip)
+        tip.setStyleSheet("color: #9bb8ff; font-size: 12px;")
+        bl.addWidget(tip)
+        layout.addWidget(banner)
 
-        opts = QHBoxLayout()
+        # Controls card
+        opts_card = QWidget()
+        opts_card.setObjectName("panelCard")
+        opts = QHBoxLayout(opts_card)
+        opts.setContentsMargins(14, 10, 14, 10)
+        opts.setSpacing(14)
         self.chk_meta = QCheckBox("补齐元数据空字段")
         self.chk_meta.setChecked(True)
         self.chk_cover = QCheckBox("补齐缺失封面")
@@ -82,21 +95,25 @@ class BatchScrapeDialog(QDialog):
         opts.addWidget(self.chk_cover)
         opts.addWidget(self.chk_lyrics)
         opts.addStretch(1)
-        opts.addWidget(QLabel("置信度阈值:"))
+        conf_lbl = QLabel("置信度阈值")
+        conf_lbl.setObjectName("mutedText")
+        opts.addWidget(conf_lbl)
         self.conf_spin = QSpinBox()
         self.conf_spin.setRange(0, 100)
         self.conf_spin.setValue(65)
         self.conf_spin.setSuffix("%")
+        self.conf_spin.setMinimumWidth(74)
         opts.addWidget(self.conf_spin)
-        self.start_btn = QPushButton("开始匹配")
+        self.start_btn = QPushButton(" 开始匹配")
         self.start_btn.setObjectName("primaryBtn")
+        self.start_btn.setIcon(make_icon("sparkles", "#ffffff", 13))
         self.start_btn.clicked.connect(self._on_start_match)
-        self.cancel_btn = QPushButton("取消匹配")
+        self.cancel_btn = QPushButton("取消")
         self.cancel_btn.setEnabled(False)
         self.cancel_btn.clicked.connect(self._cancel.set)
         opts.addWidget(self.start_btn)
         opts.addWidget(self.cancel_btn)
-        layout.addLayout(opts)
+        layout.addWidget(opts_card)
 
         self.progress_bar = QProgressBar()
         self.progress_bar.setRange(0, max(1, len(self.track_ids)))
@@ -114,7 +131,10 @@ class BatchScrapeDialog(QDialog):
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(["选择", "曲目", "匹配来源", "置信度", "拟补齐内容（仅空字段）"])
         self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(34)
+        self.table.setAlternatingRowColors(True)
         hdr = self.table.horizontalHeader()
+        hdr.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
@@ -122,24 +142,29 @@ class BatchScrapeDialog(QDialog):
         hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
         layout.addWidget(self.table, 1)
 
-        bottom = QHBoxLayout()
-        bottom.addStretch(1)
-        self.apply_btn = QPushButton("应用已勾选变更")
-        self.apply_btn.setObjectName("primaryBtn")
-        self.apply_btn.setEnabled(False)
-        self.apply_btn.clicked.connect(self._on_apply)
-        close_btn = QPushButton("关闭")
-        close_btn.clicked.connect(self.close)
-        bottom.addWidget(self.apply_btn)
-        bottom.addWidget(close_btn)
-        layout.addLayout(bottom)
-
+        # Collapsible log view sits ABOVE the bottom footer
         self.log_view = QPlainTextEdit()
+        self.log_view.setObjectName("monoEdit")
         self.log_view.setReadOnly(True)
-        self.log_view.setMaximumHeight(140)
+        self.log_view.setMaximumHeight(130)
         self.log_view.setPlaceholderText("执行日志与源错误详情...")
         self.log_view.setVisible(False)
         layout.addWidget(self.log_view)
+
+        # Bottom action footer (always last)
+        bottom = QHBoxLayout()
+        bottom.setSpacing(8)
+        bottom.addStretch(1)
+        close_btn = QPushButton("关闭")
+        close_btn.clicked.connect(self.close)
+        self.apply_btn = QPushButton(" 应用已勾选变更")
+        self.apply_btn.setObjectName("primaryBtn")
+        self.apply_btn.setIcon(make_icon("check", "#ffffff", 13))
+        self.apply_btn.setEnabled(False)
+        self.apply_btn.clicked.connect(self._on_apply)
+        bottom.addWidget(close_btn)
+        bottom.addWidget(self.apply_btn)
+        layout.addLayout(bottom)
 
     def _refresh_log_view(self) -> None:
         self.log_view.setPlainText(format_traces_log(self._traces, self._notes))
@@ -236,6 +261,8 @@ class BatchScrapeDialog(QDialog):
             conf_item = QTableWidgetItem(f"{int(p.confidence * 100)}%")
             if 0 < p.confidence < min_conf:
                 conf_item.setForeground(QColor("#fbbf24"))
+            elif p.confidence >= min_conf:
+                conf_item.setForeground(QColor("#4ade80"))
             self.table.setItem(idx, 3, conf_item)
             self.table.setItem(idx, 4, QTableWidgetItem(p.summary_text()))
 
