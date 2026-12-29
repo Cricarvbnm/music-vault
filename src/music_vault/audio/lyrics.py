@@ -1,20 +1,19 @@
-"""LRC parsing, translation merging, encoding fallback, and SPL/LRC compilation."""
+"""LRC / plain-text lyrics parsing with encoding fallback and multi-language compilation."""
 
 from __future__ import annotations
 
 import re
 from pathlib import Path
 
-from ..core.models import LyricLine, LyricsDocument
-from ..core.utils import render_ruby_inline
+from ..domain.models import LyricLine, LyricsDocument
+from ..domain.utils import render_ruby_inline
 
 _TIMESTAMP_RE = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
-_META_TAG_RE = re.compile(r"^\[[a-zA-Z]{2,8}:[^\]]*\]$")
 _ENCODINGS = ("utf-8-sig", "utf-8", "gb18030", "cp932", "utf-16")
 
 
 def read_text_with_fallback(path: Path) -> str:
-    """Decode text file safely handling UTF-8, GB18030/GBK, Shift-JIS, and UTF-16."""
+    """Decode text safely handling UTF-8, GB18030/GBK, Shift-JIS, and UTF-16."""
     data = path.read_bytes()
     for enc in _ENCODINGS:
         try:
@@ -46,7 +45,7 @@ def _parse_ts_ms(m: re.Match[str]) -> int:
 
 
 def parse_lrc_entries(text: str) -> list[tuple[int, str]]:
-    """Parse LRC text into sorted (start_ms, text) tuples."""
+    """Parse timestamped LRC text into sorted (start_ms, text) tuples."""
     entries: list[tuple[int, str]] = []
     for raw_line in text.splitlines():
         line = raw_line.strip()
@@ -56,105 +55,73 @@ def parse_lrc_entries(text: str) -> list[tuple[int, str]]:
         if not matches:
             continue
         lyric_text = _TIMESTAMP_RE.sub("", line).strip()
-        # Keep non-empty lines; skip empty spacer lines
         if not lyric_text:
             continue
         for m in matches:
             entries.append((_parse_ts_ms(m), lyric_text))
-    # Stable sort preserves original order for same-timestamp translation lines
     entries.sort(key=lambda item: item[0])
     return entries
 
 
-def parse_lrc(text: str, lang: str = "ja", source: str = "local_lrc") -> LyricsDocument:
-    """Parse LRC text (including same-timestamp bilingual lines) into LyricsDocument."""
+def parse_lrc(
+    text: str,
+    origin: str = "",
+    default_trans_lang: str = "trans",
+) -> LyricsDocument:
+    """Parse LRC text (or fallback to plain unsynced text) into a LyricsDocument."""
     entries = parse_lrc_entries(text)
+    if not entries:
+        plain_lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+        return LyricsDocument(
+            origin=origin,
+            lines=[LyricLine(start_ms=0, text=ln) for ln in plain_lines],
+        )
+
     lines: list[LyricLine] = []
     i = 0
     while i < len(entries):
         ts, content = entries[i]
         translations: dict[str, str] = {}
-        # Treat consecutive line with identical timestamp as translation
         if i + 1 < len(entries) and entries[i + 1][0] == ts:
             next_text = entries[i + 1][1]
             if next_text and next_text != content:
-                translations["zh"] = next_text
+                translations[default_trans_lang] = next_text
             i += 2
         else:
             i += 1
-        lines.append(
-            LyricLine(
-                start_ms=ts,
-                text=content,
-                translations=translations,
-            )
-        )
-    return LyricsDocument(lang=lang, source=source, lines=lines)
+        lines.append(LyricLine(start_ms=ts, text=content, translations=translations))
+    return LyricsDocument(origin=origin, lines=lines)
 
 
-def merge_lrc_with_translation(
-    orig_lrc: str,
-    trans_lrc: str | None = None,
-    lang: str = "ja",
-    source: str = "",
-    tolerance_ms: int = 150,
-) -> LyricsDocument:
-    """Parse original LRC and align optional translation LRC by timestamp."""
-    doc = parse_lrc(orig_lrc, lang=lang, source=source)
-    if not trans_lrc or not trans_lrc.strip():
-        return doc
-
-    trans_entries = parse_lrc_entries(trans_lrc)
-    if not trans_entries:
-        return doc
-
-    trans_by_ts: dict[int, str] = {}
-    for ts, t_text in trans_entries:
-        trans_by_ts.setdefault(ts, t_text)
-
-    used_ts: set[int] = set()
-    for line in doc.lines:
-        if line.start_ms in trans_by_ts:
-            candidate = trans_by_ts[line.start_ms]
-            if candidate and candidate != line.text:
-                line.translations["zh"] = candidate
-            used_ts.add(line.start_ms)
-            continue
-        # Nearest-neighbor fallback within tolerance_ms
-        best_ts = None
-        best_diff = tolerance_ms + 1
-        for ts, _ in trans_entries:
-            if ts in used_ts:
-                continue
-            diff = abs(ts - line.start_ms)
-            if diff < best_diff:
-                best_diff = diff
-                best_ts = ts
-        if best_ts is not None:
-            candidate = trans_by_ts[best_ts]
-            if candidate and candidate != line.text:
-                line.translations["zh"] = candidate
-            used_ts.add(best_ts)
-    return doc
+def _pick_translation(translations: dict[str, str], preferred_lang: str = "") -> str:
+    if not translations:
+        return ""
+    if preferred_lang and preferred_lang in translations:
+        return translations[preferred_lang].strip()
+    for val in translations.values():
+        if val and val.strip():
+            return val.strip()
+    return ""
 
 
 def compile_lrc(
     doc: LyricsDocument,
     template: str = "bilingual_same_ts",
+    trans_lang: str = "",
     include_ruby: bool = False,
 ) -> str:
-    """Compile structured LyricsDocument to embedded-ready SPL/LRC text."""
+    """Compile structured LyricsDocument to standard synchronized LRC/SPL text."""
     out: list[str] = []
     for line in doc.lines:
         ts = format_timestamp(line.start_ms)
         main = render_ruby_inline(line.ruby) if (include_ruby and line.ruby) else line.text
-        zh = line.translations.get("zh", "").strip()
-        if template == "original_only" or not zh:
+        trans = _pick_translation(line.translations, trans_lang)
+        if template == "original_only" or not trans:
             out.append(f"{ts}{main}")
         elif template == "bilingual_inline":
-            out.append(f"{ts}{main} / {zh}")
+            out.append(f"{ts}{main} / {trans}")
         else:
-            # Default: bilingual_same_ts (Salt Player SPL / modern players)
+            # Default: bilingual_same_ts (widely supported SPL / modern player style)
             out.append(f"{ts}{main}")
-            out.append(f"{ts}{zh}")
+            out.append(f"{ts}{trans}")
     return "\n".join(out)

@@ -1,44 +1,46 @@
 # music-vault
 
-声明式音乐仓库管理器、多源元数据/歌词工作台与导出编译器。
+A clean, general-purpose desktop manager for local music libraries: **read-only directory sources → structured workspace truth → source-agnostic loudness-normalized exports**.
 
-## 特性
+## Architecture
 
-- **不可变原件 + 纯文本真源**：仅处理 `mp3`/`flac`，结构化 JSON 存放在音乐库目录（SMB/跨平台安全），本地 SQLite 缓存存放在本机用户缓存目录。
-- **自定义多分组隔离**：内置通用 `default` 分组，可在设置中自由新增/配置任意分组（Collections）；各分组的原件与导出产物物理分开，共享全局作者规范表与导出标准。
-- **通用导入方式**：支持拖放导入、单/多文件导入，以及任意文件夹扫描导入（可选复制到库内 `managed` 或只读引用原路径 `external_ref`，支持递归子目录）。
-- **正交导出策略**：`format`（`mp3-v0` / `passthrough`）与 `loudness`（`replaygain` / `bake` / `none`，基准统一 `-18 LUFS`）完全解耦；改标签/歌词/封面绝不重编码音频。
-- **多源元数据与自定义规则**：内置 MusicBrainz、iTunes Search、VGMdb、本地文件名源，以及声明式 `http_json` / `command` 自定义源规则（`<library>/providers/*.json`）和按字段合并优先级。
-- **结构化双语歌词与内嵌**：统一以 JSON 保存原文与翻译（预留 `{汉字|假名}` 标音校验），自动编译为内嵌同步 `USLT` / `LYRICS`（SPL/LRC 同时间戳双行），清空冲突 `SYLT`。
-- **原生桌面 GUI + 确定性 CLI**：`PySide6`（Qt6）原生界面与 `Typer` CLI 共享同一套 `core/` 引擎。
-
-## 快速开始
-
-```bash
-# 安装依赖（使用 Python 3.12 + uv 隔离环境）
-uv sync
-
-# 启动原生桌面 GUI
-uv run music-vault-gui
-
-# CLI 初始化与管理
-uv run music-vault init ./my-vault
-uv run music-vault import-dir ./my-vault ./music-folder --collection default --mode managed --recursive
-uv run music-vault audit ./my-vault --json
-uv run music-vault build ./my-vault --profile default
+```mermaid
+flowchart LR
+    S["Directory Sources (Read-Only)"] -->|"Manual scan + fingerprint relink"| W["Workspace (Plain-Text JSON + Covers)"]
+    W -->|"Local SQLite cache"| UI["Three-Pane Desktop GUI (PySide6)"]
+    W -->|"User selection + Export Profile"| E["Exported Library (MP3 / FLAC / Passthrough)"]
 ```
 
-## 自定义元数据 / 歌词源规则
+- **Read-only sources**: Your original `.mp3` and `.flac` files are never modified, moved, or deleted.
+- **Plain-text workspace truth**: Metadata, multi-language lyrics, and deduplicated covers live cleanly in your workspace directory (default: OS user-data directory; customizable in Settings).
+- **Local SQLite index**: Stored strictly in the OS local cache directory for instant filtering and search, safe even when the workspace or sources live on a network share (SMB/NFS).
+- **Decoupled export profiles**: Export rules (`path_template`, `format`, `loudness`, `lyrics_mode`) are independent of any specific source. Choose any tracks (single, multi-select, current view, or entire source) and export incrementally—tag/lyrics/cover-only edits re-tag in place without re-encoding audio.
 
-在 `<library>/providers/` 下放置 `.json` 文件（非 `.example` 后缀）即可被自动加载。支持两种模式：
+## Phase 1 Features
 
-1. `kind: "http_json"`：声明式 HTTP GET 请求模板 + dot-path 字段映射 + 简单变换（`split`、`regex_replace`、`prefix`、`suffix`）。
-2. `kind: "command"`：外部脚本/CLI，通过 stdin 接收查询 JSON，向 stdout 输出候选列表 JSON。
+- Multiple read-only **Directory Sources** with recursive scanning, content-fingerprint relinking for renamed/moved files, and missing-file protection (metadata & lyrics are preserved).
+- Refined **generic metadata**: Title, multi-value Artists, Composers, Album, Album Artists, Track/Total, Disc/Total, Year, multi-value Genres, Cover art (with drag-and-drop), Comment.
+- Structured **multi-language lyrics**: Import `.lrc` (UTF-8, GB18030/GBK, Shift-JIS, UTF-16) or plain text, edit timestamps and arbitrary translation languages, live synchronized LRC preview.
+- **Loudness normalization**: EBU R128 `-18 LUFS` ReplayGain 2.0 tags (non-destructive), optional 2-pass `loudnorm` baking for players without ReplayGain support, or `none`.
+- **Flexible lyrics export**: `embed` (MP3 `USLT` / FLAC `LYRICS`, clearing conflicting `SYLT`), `sidecar` (`.lrc`), `both`, or `none`.
+- Modern **three-pane Qt6 GUI**: sidebar navigation with live counts, track table with cover thumbnails and status badges, inspector with unsaved-change protection.
 
-初始化后的 `<library>/providers/example_custom_http.json.example` 提供了完整示例。
+## Quick Start
 
-## 测试
+Requires Python 3.12+ and [`uv`](https://docs.astral.sh/uv/).
+
+```bash
+uv sync
+uv run music-vault
+```
+
+## Development & Tests
 
 ```bash
 uv run pytest -v
 ```
+
+## Roadmap
+
+- Phase 1 (current): General-purpose offline core & modern 3-pane desktop GUI (`mp3` / `flac`).
+- Future: Additional audio formats (`m4a`, `ogg`, `opus`) via `AudioFormatHandler`, pluggable online metadata/lyrics sources, optional CLI / automation layer.

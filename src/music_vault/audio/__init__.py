@@ -1,1 +1,1 @@
-"""Audio processing, loudness measurement, tagging, lyrics, and export compiler."""
+"""Audio format handlers, lyrics compiler, FFmpeg loudness tools, and incremental exporter."""
