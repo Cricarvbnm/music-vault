@@ -46,10 +46,19 @@ uv run music-vault
 uv run pytest -v
 ```
 
+### Phase 2 Features (Online Sources & Scraping)
+
+- **Unified subprocess JSON Lines source engine**: Built-in and external sources share the exact same language-agnostic `stdin`/`stdout` JSON Lines protocol (`source.json` + script/executable), with process isolation, persistent reuse, rate limiting, hard timeouts, proxy propagation, and `stderr` debug log capture. See [docs/source-protocol.md](docs/source-protocol.md).
+- **3 built-in open reference sources** (no API key required): **MusicBrainz** (+ Cover Art Archive), **iTunes Search** (high-res 1200px artwork), and **LRCLIB** (synchronized/plain lyrics).
+- **Source Manager & Debugger**: Enable/disable and reorder sources, link or import local external source directories, auto-rendered settings forms (secrets stored strictly in local cache outside the workspace), and an interactive test console.
+- **Single-track diff scraping**: Query multiple metadata/lyrics sources in parallel, compare current vs. candidate values per field (empty fields pre-checked, existing values protected), mix metadata from source A and lyrics from source B.
+- **Safe batch scraping**: Preview matches for multiple tracks and **only fill empty fields, missing covers, and missing lyrics**—existing values are never overwritten.
+
 ### Roadmap
 
-- Phase 1 (current): General-purpose offline core & modern 3-pane desktop GUI (`mp3` / `flac`).
-- Future: Additional audio formats (`m4a`, `ogg`, `opus`) via `AudioFormatHandler`, pluggable online metadata/lyrics sources, optional CLI / automation layer.
+- Phase 1: General-purpose offline core & modern 3-pane desktop GUI (`mp3` / `flac`).
+- Phase 2 (current): Unified subprocess JSON Lines sources, built-in open providers, diff scraping, safe fill-empty batch scraping, and source debugger.
+- Future: Additional audio formats (`m4a`, `ogg`, `opus`) via `AudioFormatHandler`, optional CLI / automation layer.
 
 ---
 
@@ -95,7 +104,16 @@ uv run music-vault
 uv run pytest -v
 ```
 
+### Phase 2 功能（统一子进程数据源与在线刮削）
+
+- **统一子进程 JSON Lines 源引擎**：内置源与外部源 100% 走同一套语言无关协议（`source.json` + 可执行脚本/程序），真进程隔离、支持 `persistent` 常驻复用、限流、超时强杀、代理透传与 `stderr` 调试日志捕获。规范与示例见 [docs/source-protocol.md](docs/source-protocol.md)。
+- **3 个内置开放参考源**（免 API Key）：**MusicBrainz**（含 Cover Art Archive 封面）、**iTunes Search**（高清 1200px 封面）与 **LRCLIB**（同步/纯文本歌词）。
+- **数据源管理与调试控制台**：启停与优先级排序、链接开发目录或导入源目录副本、自动渲染源设置表单（敏感项仅存本机缓存，绝不写入工作区）、内置一键运行测试面板。
+- **单曲精细刮削**：并发查询多源、逐字段 Diff 勾选对比（空字段默认勾选，已有值默认保护），支持元数据与歌词跨源混搭。
+- **安全批量刮削**：批量匹配预览后**仅补齐空字段、缺失封面与缺失歌词**，已有值强制锁定不覆盖。
+
 ### 路线图
 
-- Phase 1（当前）：通用离线核心与现代三栏桌面端界面（支持 `mp3` / `flac`）。
-- 后续计划：通过 `AudioFormatHandler` 扩展更多音频格式（`m4a`、`ogg`、`opus`）、可插拔在线元数据/歌词源、可选 CLI / 自动化层。
+- Phase 1：通用离线核心与现代三栏桌面端界面（支持 `mp3` / `flac`）。
+- Phase 2（当前）：统一子进程 JSON Lines 数据源引擎、3 个内置开放源、单曲 Diff 刮削、安全批量补齐与源调试器。
+- 后续计划：通过 `AudioFormatHandler` 扩展更多音频格式（`m4a`、`ogg`、`opus`）、可选 CLI / 自动化层。
