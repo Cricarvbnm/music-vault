@@ -490,7 +490,7 @@ class TrackInspector(QWidget):
         self.loud_metrics_row = QHBoxLayout()
         self.loud_metrics_row.setSpacing(8)
         self.lm_lufs_val, lufs_box = self._metric_chip("综合响度 (LUFS)")
-        self.lm_tp_val, tp_box = self._metric_chip("真峰值 (dBFS)")
+        self.lm_tp_val, tp_box = self._metric_chip("真峰值 (dBTP)")
         self.lm_rg_val, rg_box = self._metric_chip("ReplayGain 2.0")
         self.loud_metrics_row.addWidget(lufs_box, 1)
         self.loud_metrics_row.addWidget(tp_box, 1)
@@ -953,12 +953,12 @@ class TrackInspector(QWidget):
             self.lm_lufs_val.setText(f"{meta.loudness.integrated_lufs:.1f}")
             self.lm_tp_val.setText(f"{meta.loudness.true_peak_dbfs:.1f}")
             self.lm_rg_val.setText(f"{meta.loudness.track_gain_db:+.1f} dB")
-            self.loud_hint.setText(f"基准响度：{meta.loudness.reference_lufs:.1f} LUFS")
+            self.loud_hint.setText(f"源音频测量结果（基准响度：{meta.loudness.reference_lufs:.1f} LUFS）")
         else:
             self.lm_lufs_val.setText("—")
             self.lm_tp_val.setText("—")
             self.lm_rg_val.setText("—")
-            self.loud_hint.setText("尚未测量响度，导出时将按所选配置自动计算。")
+            self.loud_hint.setText("尚未测量源音频响度，导出时将按所选配置自动计算。")
 
     # ---- Events ----
     def _on_cover_changed(self, data: object) -> None:

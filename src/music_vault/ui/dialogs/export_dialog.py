@@ -17,12 +17,12 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
-    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
 from ...audio.exporter import format_export_rel_path
+from ...audio.loudness import describe_export_behavior
 from ...domain.models import ExportProfile, TrackMeta, TrackSourceRef
 from ...domain.utils import generate_id
 from ...storage.workspace import Workspace
@@ -46,15 +46,32 @@ _SAMPLE_META = TrackMeta(
 )
 
 _FORMAT_OPTIONS = [
+    ("保持原格式", "original"),
     ("MP3 V0（推荐兼容）", "mp3-v0"),
-    ("直通原格式（无重编码）", "passthrough"),
     ("FLAC 无损", "flac"),
 ]
 
 _LOUDNESS_OPTIONS = [
-    ("ReplayGain 2.0 无损标签", "replaygain"),
-    ("两遍 loudnorm 烘焙", "bake"),
-    ("关闭", "none"),
+    ("无损音量标签 · ReplayGain（推荐）", "replaygain"),
+    ("直接调整音量 · 烘焙进音频", "bake"),
+    ("关闭（保持原音量）", "none"),
+]
+
+_BAKE_MODE_OPTIONS = [
+    ("纯线性防爆音（推荐，保护动态）", "linear"),
+    ("允许动态压限（两遍 loudnorm）", "loudnorm"),
+]
+
+_SAMPLE_RATE_OPTIONS: list[tuple[str, int | None]] = [
+    ("跟随源文件（推荐）", None),
+    ("44.1 kHz（CD / 通用兼容）", 44100),
+    ("48.0 kHz（影音标准）", 48000),
+]
+
+_LUFS_PRESETS: list[tuple[str, float, str]] = [
+    ("-18", -18.0, "ReplayGain 2.0 行业标准"),
+    ("-16", -16.0, "较柔和便携/播客响度"),
+    ("-14", -14.0, "主流流媒体/车载推荐响度"),
 ]
 
 _LYRICS_MODE_OPTIONS = [
@@ -71,13 +88,13 @@ _LYRICS_TEMPLATE_OPTIONS = [
 ]
 
 
-def _fill_combo(combo: QComboBox, options: list[tuple[str, str]]) -> None:
+def _fill_combo(combo: QComboBox, options: list[tuple[str, object]]) -> None:
     combo.clear()
     for label, value in options:
         combo.addItem(label, value)
 
 
-def _select_combo_data(combo: QComboBox, value: str) -> None:
+def _select_combo_data(combo: QComboBox, value: object) -> None:
     idx = combo.findData(value)
     if idx >= 0:
         combo.setCurrentIndex(idx)
@@ -89,7 +106,7 @@ class ExportProfilesDialog(QDialog):
         self.workspace = workspace
         self.cfg = workspace.load_config()
         self.setWindowTitle("导出配置 (Export Profiles)")
-        self.resize(720, 780)
+        self.resize(740, 800)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(16, 14, 16, 14)
@@ -150,6 +167,8 @@ class ExportProfilesDialog(QDialog):
 
         # Group 2: 音频与响度
         c2, f2 = self._make_section("音频与响度")
+        self._audio_form = f2
+
         self.fmt_combo = QComboBox()
         _fill_combo(self.fmt_combo, _FORMAT_OPTIONS)
         self.fmt_combo.currentIndexChanged.connect(self._on_strategy_changed)
@@ -158,25 +177,58 @@ class ExportProfilesDialog(QDialog):
         _fill_combo(self.loud_combo, _LOUDNESS_OPTIONS)
         self.loud_combo.currentIndexChanged.connect(self._on_strategy_changed)
 
+        self.bake_mode_combo = QComboBox()
+        _fill_combo(self.bake_mode_combo, _BAKE_MODE_OPTIONS)
+        self.bake_mode_combo.currentIndexChanged.connect(self._on_strategy_changed)
+
+        self.lufs_row_widget = QWidget()
+        lufs_row = QHBoxLayout(self.lufs_row_widget)
+        lufs_row.setContentsMargins(0, 0, 0, 0)
+        lufs_row.setSpacing(6)
         self.lufs_spin = QDoubleSpinBox()
-        self.lufs_spin.setRange(-36.0, -6.0)
+        self.lufs_spin.setRange(-30.0, -6.0)
         self.lufs_spin.setSingleStep(0.5)
+        self.lufs_spin.setSuffix(" LUFS")
+        self.lufs_spin.valueChanged.connect(self._on_strategy_changed)
+        lufs_row.addWidget(self.lufs_spin, 1)
+        self._lufs_preset_btns: list[QPushButton] = []
+        for label, val, tip in _LUFS_PRESETS:
+            btn = QPushButton(label)
+            btn.setObjectName("microBtn")
+            btn.setToolTip(tip)
+            btn.clicked.connect(lambda _checked=False, v=val: self.lufs_spin.setValue(v))
+            lufs_row.addWidget(btn)
+            self._lufs_preset_btns.append(btn)
 
         self.tp_spin = QDoubleSpinBox()
         self.tp_spin.setRange(-6.0, 0.0)
         self.tp_spin.setSingleStep(0.5)
+        self.tp_spin.setSuffix(" dBTP")
+        self.tp_spin.valueChanged.connect(self._on_strategy_changed)
 
-        self.sr_spin = QSpinBox()
-        self.sr_spin.setRange(8000, 192000)
-        self.sr_spin.setSingleStep(100)
+        self.sr_combo = QComboBox()
+        _fill_combo(self.sr_combo, _SAMPLE_RATE_OPTIONS)
+        self.sr_combo.currentIndexChanged.connect(self._on_strategy_changed)
+
+        self.loud_warn_lbl = QLabel("")
+        self.loud_warn_lbl.setObjectName("warnText")
+        self.loud_warn_lbl.setWordWrap(True)
+        self.loud_warn_lbl.setVisible(False)
+
+        self.behavior_lbl = QLabel("")
+        self.behavior_lbl.setObjectName("behaviorBanner")
+        self.behavior_lbl.setWordWrap(True)
 
         self.inc_comp_chk = QCheckBox("将作曲同时写入 ARTIST 标签以方便播放器搜索")
 
-        f2.addRow("格式策略", self.fmt_combo)
-        f2.addRow("响度策略", self.loud_combo)
-        f2.addRow("目标响度 (LUFS)", self.lufs_spin)
-        f2.addRow("真峰值上限 (dBTP)", self.tp_spin)
-        f2.addRow("采样率 (Hz)", self.sr_spin)
+        f2.addRow("输出格式", self.fmt_combo)
+        f2.addRow("响度统一", self.loud_combo)
+        f2.addRow("烘焙方式", self.bake_mode_combo)
+        f2.addRow("目标响度", self.lufs_row_widget)
+        f2.addRow("防削波余量", self.tp_spin)
+        f2.addRow("输出采样率", self.sr_combo)
+        f2.addRow("", self.loud_warn_lbl)
+        f2.addRow("", self.behavior_lbl)
         f2.addRow("多作者兜底", self.inc_comp_chk)
         bl.addWidget(c2)
 
@@ -227,18 +279,79 @@ class ExportProfilesDialog(QDialog):
         vl.addLayout(form)
         return card, form
 
+    def _draft_profile(self) -> ExportProfile:
+        cur_id = "preview"
+        cur_lra = 50.0
+        if 0 <= getattr(self, "_active_idx", -1) < len(self.cfg.export_profiles):
+            cur = self.cfg.export_profiles[self._active_idx]
+            cur_id = cur.id
+            cur_lra = cur.lra_target
+        sr_data = self.sr_combo.currentData()
+        return ExportProfile(
+            id=cur_id,
+            name=self.name_edit.text().strip() or cur_id,
+            output_dir=self.out_dir_edit.text().strip(),
+            path_template=self.tpl_edit.text().strip() or "{source}/{title} - {artists}",
+            format=str(self.fmt_combo.currentData() or "mp3-v0"),  # type: ignore[arg-type]
+            loudness=str(self.loud_combo.currentData() or "replaygain"),  # type: ignore[arg-type]
+            bake_mode=str(self.bake_mode_combo.currentData() or "linear"),  # type: ignore[arg-type]
+            target_lufs=self.lufs_spin.value(),
+            true_peak_db=self.tp_spin.value(),
+            lra_target=cur_lra,
+            sample_rate=int(sr_data) if sr_data is not None else None,
+            include_composers_in_artists=self.inc_comp_chk.isChecked(),
+            lyrics_mode=str(self.lyr_mode_combo.currentData() or "embed"),  # type: ignore[arg-type]
+            lyrics_template=str(self.lyr_tpl_combo.currentData() or "bilingual_same_ts"),  # type: ignore[arg-type]
+            lyrics_translation_lang=self.lyr_lang_edit.text().strip(),
+        )
+
+    def _set_sample_rate_combo(self, sample_rate: int | None) -> None:
+        self.sr_combo.blockSignals(True)
+        try:
+            _fill_combo(self.sr_combo, _SAMPLE_RATE_OPTIONS)
+            if sample_rate is not None and self.sr_combo.findData(sample_rate) < 0:
+                self.sr_combo.addItem(f"{sample_rate / 1000:g} kHz（自定义）", sample_rate)
+            _select_combo_data(self.sr_combo, sample_rate)
+        finally:
+            self.sr_combo.blockSignals(False)
+
     def _on_strategy_changed(self) -> None:
         fmt_val = str(self.fmt_combo.currentData() or "mp3-v0")
         loud_val = str(self.loud_combo.currentData() or "replaygain")
         lyr_val = str(self.lyr_mode_combo.currentData() or "embed")
 
-        self.sr_spin.setEnabled(fmt_val != "passthrough")
+        is_bake = loud_val == "bake"
         has_loud = loud_val != "none"
+        can_reencode = fmt_val != "original" or is_bake
+
+        self.bake_mode_combo.setEnabled(is_bake)
+        self._audio_form.setRowVisible(self.bake_mode_combo, is_bake)
+
         self.lufs_spin.setEnabled(has_loud)
-        self.tp_spin.setEnabled(has_loud)
+        for btn in self._lufs_preset_btns:
+            btn.setEnabled(has_loud)
+        self._audio_form.setRowVisible(self.lufs_row_widget, has_loud)
+
+        self.tp_spin.setEnabled(is_bake)
+        self._audio_form.setRowVisible(self.tp_spin, is_bake)
+
+        self.sr_combo.setEnabled(can_reencode)
+
         has_lyr = lyr_val != "none"
         self.lyr_tpl_combo.setEnabled(has_lyr)
         self.lyr_lang_edit.setEnabled(has_lyr)
+
+        behavior = describe_export_behavior(self._draft_profile())
+        self.behavior_lbl.setText(behavior.summary)
+        if behavior.warnings:
+            self.loud_warn_lbl.setText("\n".join(behavior.warnings))
+            self.loud_warn_lbl.setVisible(True)
+            self._audio_form.setRowVisible(self.loud_warn_lbl, True)
+        else:
+            self.loud_warn_lbl.setText("")
+            self.loud_warn_lbl.setVisible(False)
+            self._audio_form.setRowVisible(self.loud_warn_lbl, False)
+
         self._update_preview()
 
     def _browse_out_dir(self) -> None:
@@ -249,22 +362,7 @@ class ExportProfilesDialog(QDialog):
     def _store_active(self) -> None:
         if not (0 <= self._active_idx < len(self.cfg.export_profiles)):
             return
-        cur = self.cfg.export_profiles[self._active_idx]
-        self.cfg.export_profiles[self._active_idx] = ExportProfile(
-            id=cur.id,
-            name=self.name_edit.text().strip() or cur.id,
-            output_dir=self.out_dir_edit.text().strip(),
-            path_template=self.tpl_edit.text().strip() or "{source}/{title} - {artists}",
-            format=str(self.fmt_combo.currentData() or "mp3-v0"),  # type: ignore[arg-type]
-            loudness=str(self.loud_combo.currentData() or "replaygain"),  # type: ignore[arg-type]
-            target_lufs=self.lufs_spin.value(),
-            true_peak_db=self.tp_spin.value(),
-            sample_rate=self.sr_spin.value(),
-            include_composers_in_artists=self.inc_comp_chk.isChecked(),
-            lyrics_mode=str(self.lyr_mode_combo.currentData() or "embed"),  # type: ignore[arg-type]
-            lyrics_template=str(self.lyr_tpl_combo.currentData() or "bilingual_same_ts"),  # type: ignore[arg-type]
-            lyrics_translation_lang=self.lyr_lang_edit.text().strip(),
-        )
+        self.cfg.export_profiles[self._active_idx] = self._draft_profile()
         self.combo.setItemText(self._active_idx, self.cfg.export_profiles[self._active_idx].name)
 
     def _load_selected(self, idx: int) -> None:
@@ -278,19 +376,40 @@ class ExportProfilesDialog(QDialog):
             self._store_active()
         self._active_idx = idx
         p = self.cfg.export_profiles[idx]
-        self.name_edit.setText(p.name)
-        self.out_dir_edit.setText(p.output_dir)
-        self.out_dir_edit.setCursorPosition(0)
-        self.tpl_edit.setText(p.path_template)
-        _select_combo_data(self.fmt_combo, p.format)
-        _select_combo_data(self.loud_combo, p.loudness)
-        self.lufs_spin.setValue(p.target_lufs)
-        self.tp_spin.setValue(p.true_peak_db)
-        self.sr_spin.setValue(p.sample_rate)
-        self.inc_comp_chk.setChecked(p.include_composers_in_artists)
-        _select_combo_data(self.lyr_mode_combo, p.lyrics_mode)
-        _select_combo_data(self.lyr_tpl_combo, p.lyrics_template)
-        self.lyr_lang_edit.setText(p.lyrics_translation_lang)
+        for w in (
+            self.fmt_combo,
+            self.loud_combo,
+            self.bake_mode_combo,
+            self.lufs_spin,
+            self.tp_spin,
+            self.lyr_mode_combo,
+        ):
+            w.blockSignals(True)
+        try:
+            self.name_edit.setText(p.name)
+            self.out_dir_edit.setText(p.output_dir)
+            self.out_dir_edit.setCursorPosition(0)
+            self.tpl_edit.setText(p.path_template)
+            _select_combo_data(self.fmt_combo, p.format)
+            _select_combo_data(self.loud_combo, p.loudness)
+            _select_combo_data(self.bake_mode_combo, p.bake_mode)
+            self.lufs_spin.setValue(p.target_lufs)
+            self.tp_spin.setValue(p.true_peak_db)
+            self._set_sample_rate_combo(p.sample_rate)
+            self.inc_comp_chk.setChecked(p.include_composers_in_artists)
+            _select_combo_data(self.lyr_mode_combo, p.lyrics_mode)
+            _select_combo_data(self.lyr_tpl_combo, p.lyrics_template)
+            self.lyr_lang_edit.setText(p.lyrics_translation_lang)
+        finally:
+            for w in (
+                self.fmt_combo,
+                self.loud_combo,
+                self.bake_mode_combo,
+                self.lufs_spin,
+                self.tp_spin,
+                self.lyr_mode_combo,
+            ):
+                w.blockSignals(False)
         self._on_strategy_changed()
 
     def _update_preview(self) -> None:

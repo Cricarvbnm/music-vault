@@ -112,16 +112,31 @@ class ExportProfile(BaseModel):
     name: str
     output_dir: str = ""
     path_template: str = "{source}/{title} - {artists}"
-    format: Literal["passthrough", "mp3-v0", "flac"] = "mp3-v0"
+    format: Literal["original", "mp3-v0", "flac"] = "mp3-v0"
     loudness: Literal["replaygain", "bake", "none"] = "replaygain"
+    bake_mode: Literal["linear", "loudnorm"] = "linear"
     target_lufs: float = -18.0
-    true_peak_db: float = -1.0
+    true_peak_db: float = -1.5
     lra_target: float = 50.0
-    sample_rate: int = 44100
+    sample_rate: int | None = None
     include_composers_in_artists: bool = False
     lyrics_mode: Literal["embed", "sidecar", "both", "none"] = "embed"
     lyrics_template: Literal["bilingual_same_ts", "original_only", "bilingual_inline"] = "bilingual_same_ts"
     lyrics_translation_lang: str = ""
+
+    @field_validator("format", mode="before")
+    @classmethod
+    def _migrate_format(cls, v: object) -> object:
+        if v == "passthrough":
+            return "original"
+        return v
+
+    @field_validator("sample_rate", mode="before")
+    @classmethod
+    def _normalize_sample_rate(cls, v: object) -> object:
+        if v in (None, "", 0, "0"):
+            return None
+        return v
 
 
 def default_export_profiles() -> list[ExportProfile]:
@@ -133,10 +148,11 @@ def default_export_profiles() -> list[ExportProfile]:
             path_template="{source}/{title} - {artists}",
             format="mp3-v0",
             loudness="replaygain",
+            bake_mode="linear",
             target_lufs=-18.0,
-            true_peak_db=-1.0,
+            true_peak_db=-1.5,
             lra_target=50.0,
-            sample_rate=44100,
+            sample_rate=None,
             include_composers_in_artists=False,
             lyrics_mode="embed",
             lyrics_template="bilingual_same_ts",
@@ -144,15 +160,16 @@ def default_export_profiles() -> list[ExportProfile]:
         ),
         ExportProfile(
             id="lossless-rg",
-            name="Lossless Passthrough · ReplayGain -18 LUFS",
+            name="Original Format · ReplayGain -18 LUFS",
             output_dir="",
             path_template="{source}/{title} - {artists}",
-            format="passthrough",
+            format="original",
             loudness="replaygain",
+            bake_mode="linear",
             target_lufs=-18.0,
-            true_peak_db=-1.0,
+            true_peak_db=-1.5,
             lra_target=50.0,
-            sample_rate=44100,
+            sample_rate=None,
             include_composers_in_artists=False,
             lyrics_mode="embed",
             lyrics_template="bilingual_same_ts",
@@ -160,15 +177,16 @@ def default_export_profiles() -> list[ExportProfile]:
         ),
         ExportProfile(
             id="baked-mp3",
-            name="Universal MP3 · Baked -18 LUFS",
+            name="Universal MP3 · Baked -14 LUFS",
             output_dir="",
             path_template="{source}/{title} - {artists}",
             format="mp3-v0",
             loudness="bake",
-            target_lufs=-18.0,
-            true_peak_db=-1.0,
+            bake_mode="linear",
+            target_lufs=-14.0,
+            true_peak_db=-1.5,
             lra_target=50.0,
-            sample_rate=44100,
+            sample_rate=None,
             include_composers_in_artists=False,
             lyrics_mode="embed",
             lyrics_template="bilingual_same_ts",

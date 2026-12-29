@@ -13,6 +13,7 @@ from ..domain.models import ExportProfile, ExportRecord, ExportState, TrackMeta
 from ..domain.utils import sanitize_filename, utc_now_iso
 from .ffmpeg_tools import measure_loudness_ebur128, process_audio_to_local, resolve_ffmpeg, resolve_output_format
 from .formats import get_handler_by_format
+from .loudness import REPLAYGAIN_STANDARD_LUFS, retarget_loudness_info
 from .lyrics import compile_lrc
 
 if TYPE_CHECKING:
@@ -25,16 +26,19 @@ def _hash_obj(obj: Any) -> str:
 
 
 def _audio_hash(meta: TrackMeta, profile: ExportProfile) -> str:
+    is_bake = profile.loudness == "bake"
     return _hash_obj(
         {
             "fast_sha256": meta.source.fast_sha256,
             "src_fmt": meta.source.format,
+            "src_sample_rate": meta.source.sample_rate,
             "format": profile.format,
-            "loudness": profile.loudness,
-            "target_lufs": profile.target_lufs if profile.loudness == "bake" else None,
-            "true_peak_db": profile.true_peak_db if profile.loudness == "bake" else None,
-            "lra_target": profile.lra_target if profile.loudness == "bake" else None,
-            "sample_rate": profile.sample_rate if (profile.loudness == "bake" or profile.format != "passthrough") else None,
+            "audio_loudness_mode": "bake" if is_bake else "unmodified",
+            "bake_mode": profile.bake_mode if is_bake else None,
+            "target_lufs": profile.target_lufs if is_bake else None,
+            "true_peak_db": profile.true_peak_db if is_bake else None,
+            "lra_target": profile.lra_target if (is_bake and profile.bake_mode == "loudnorm") else None,
+            "sample_rate": profile.sample_rate if (is_bake or profile.format != "original") else None,
         }
     )
 
@@ -59,7 +63,7 @@ def _tag_hash(meta: TrackMeta, source_name: str, lyrics_text: str | None, profil
             "source_name": source_name,
             "include_composers_in_artists": profile.include_composers_in_artists,
             "loudness": profile.loudness,
-            "target_lufs": profile.target_lufs,
+            "target_lufs": profile.target_lufs if profile.loudness == "replaygain" else None,
             "lyrics_mode": profile.lyrics_mode,
             "lyrics_template": profile.lyrics_template,
             "lyrics_translation_lang": profile.lyrics_translation_lang,
@@ -183,14 +187,18 @@ def export_track(
         with tempfile.TemporaryDirectory(prefix="mv_retag_") as tmpdir:
             tmp_audio = Path(tmpdir) / f"track.{out_fmt}"
             shutil.copy2(prev_path, tmp_audio)
-            loudness = meta.loudness
-            if profile.loudness == "replaygain" and (
-                loudness is None or loudness.reference_lufs != profile.target_lufs
-            ):
-                loudness = measure_loudness_ebur128(tmp_audio, ffmpeg_exe, target_lufs=profile.target_lufs)
-                meta.loudness = loudness
-                workspace.save_track_meta(meta)
-            handler.write_metadata(tmp_audio, meta, lyrics_text, cover_bytes, loudness, profile)
+            tag_loudness = None
+            if profile.loudness == "replaygain":
+                if meta.loudness is None or meta.loudness.reference_lufs != REPLAYGAIN_STANDARD_LUFS:
+                    src_loudness = measure_loudness_ebur128(
+                        src_path,
+                        ffmpeg_exe,
+                        target_lufs=REPLAYGAIN_STANDARD_LUFS,
+                    )
+                    meta.loudness = src_loudness
+                    workspace.save_track_meta(meta)
+                tag_loudness = retarget_loudness_info(meta.loudness, profile.target_lufs)
+            handler.write_metadata(tmp_audio, meta, lyrics_text, cover_bytes, tag_loudness, profile)
             shutil.copy2(tmp_audio, target_path)
 
         if prev_path != target_path and prev_path.exists():
@@ -215,17 +223,21 @@ def export_track(
     # Full build path (single-pass & locally staged)
     with tempfile.TemporaryDirectory(prefix="mv_export_") as tmpdir:
         tmp_out = Path(tmpdir) / f"out.{out_fmt}"
-        _, loudness = process_audio_to_local(
+        proc_res = process_audio_to_local(
             src_path=src_path,
             dst_local=tmp_out,
             src_fmt=meta.source.format,
             profile=profile,
             ffmpeg_exe=ffmpeg_exe,
+            cached_source_loudness=meta.loudness,
+            src_sample_rate=meta.source.sample_rate,
         )
-        if loudness is not None:
-            meta.loudness = loudness
+        if proc_res.source_loudness is not None and (
+            meta.loudness is None or meta.loudness.reference_lufs != REPLAYGAIN_STANDARD_LUFS
+        ):
+            meta.loudness = proc_res.source_loudness
             workspace.save_track_meta(meta)
-        handler.write_metadata(tmp_out, meta, lyrics_text, cover_bytes, loudness, profile)
+        handler.write_metadata(tmp_out, meta, lyrics_text, cover_bytes, proc_res.export_loudness, profile)
         shutil.copy2(tmp_out, target_path)
 
     if prev_path is not None and prev_path != target_path and prev_path.exists():
@@ -245,13 +257,17 @@ def export_track(
     )
     if save_state:
         workspace.save_export_state(state)
-    return {
+    result: dict[str, Any] = {
         "track_id": track_id,
         "status": "exported",
         "output": str(target_path),
         "title": meta.title,
-        "loudness": loudness.model_dump() if loudness else None,
+        "reencoded": proc_res.reencoded,
+        "loudness": proc_res.export_loudness.model_dump() if proc_res.export_loudness else None,
     }
+    if proc_res.bake_plan is not None:
+        result["bake_plan"] = proc_res.bake_plan.to_dict()
+    return result
 
 
 def export_tracks(

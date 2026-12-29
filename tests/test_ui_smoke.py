@@ -154,20 +154,44 @@ def test_ui_empty_scan_edit_and_dialogs(tmp_path: Path):
     app.processEvents()
     assert win.inspector.stack.currentIndex() == 1
 
-    # ExportProfilesDialog readable labels & conditional disabling
+    # ExportProfilesDialog readable labels, conditional disabling & inline warnings
     exp_dlg = ExportProfilesDialog(win.workspace, parent=win)
     assert "MyMusic" in exp_dlg.preview_lbl.text()
+    assert exp_dlg.behavior_lbl.text() != ""
+
+    # ReplayGain at -18 LUFS: no warning, bake-only controls disabled
+    idx_rg_loud = exp_dlg.loud_combo.findData("replaygain")
+    exp_dlg.loud_combo.setCurrentIndex(idx_rg_loud)
+    exp_dlg.lufs_spin.setValue(-18.0)
+    assert not exp_dlg.bake_mode_combo.isEnabled()
+    assert not exp_dlg.tp_spin.isEnabled()
+    assert exp_dlg.loud_warn_lbl.text() == ""
+
+    # Changing ReplayGain target to -14 LUFS shows inline warning (no modal dialog)
+    exp_dlg.lufs_spin.setValue(-14.0)
+    assert "-18 LUFS" in exp_dlg.loud_warn_lbl.text()
+
+    # Bake mode enables bake_mode_combo, tp_spin, and sr_combo even with original format
+    idx_orig = exp_dlg.fmt_combo.findData("original")
+    exp_dlg.fmt_combo.setCurrentIndex(idx_orig)
+    idx_bake = exp_dlg.loud_combo.findData("bake")
+    exp_dlg.loud_combo.setCurrentIndex(idx_bake)
+    assert exp_dlg.bake_mode_combo.isEnabled()
+    assert exp_dlg.tp_spin.isEnabled()
+    assert exp_dlg.sr_combo.isEnabled()
+
+    # Original + none disables loudness and sample rate controls
     idx_none_loud = exp_dlg.loud_combo.findData("none")
     exp_dlg.loud_combo.setCurrentIndex(idx_none_loud)
     assert not exp_dlg.lufs_spin.isEnabled()
     assert not exp_dlg.tp_spin.isEnabled()
+    assert not exp_dlg.bake_mode_combo.isEnabled()
+    assert not exp_dlg.sr_combo.isEnabled()
+
     idx_none_lyr = exp_dlg.lyr_mode_combo.findData("none")
     exp_dlg.lyr_mode_combo.setCurrentIndex(idx_none_lyr)
     assert not exp_dlg.lyr_tpl_combo.isEnabled()
     assert not exp_dlg.lyr_lang_edit.isEnabled()
-    idx_pt = exp_dlg.fmt_combo.findData("passthrough")
-    exp_dlg.fmt_combo.setCurrentIndex(idx_pt)
-    assert not exp_dlg.sr_spin.isEnabled()
     exp_dlg.close()
 
     set_dlg = SettingsDialog(win.workspace, win.app_settings, parent=win)

@@ -14,7 +14,7 @@ A clean, general-purpose desktop manager for local music libraries: **read-only 
 flowchart LR
     S["Directory Sources (Read-Only)"] -->|"Manual scan + fingerprint relink"| W["Workspace (Plain-Text JSON + Covers)"]
     W -->|"Local SQLite cache"| UI["Three-Pane Desktop GUI (PySide6)"]
-    W -->|"User selection + Export Profile"| E["Exported Library (MP3 / FLAC / Passthrough)"]
+    W -->|"User selection + Export Profile"| E["Exported Library (MP3 / FLAC / Original)"]
 ```
 
 - **Read-only sources**: Your original `.mp3` and `.flac` files are never modified, moved, or deleted.
@@ -27,7 +27,7 @@ flowchart LR
 - Multiple read-only **Directory Sources** with recursive scanning, content-fingerprint relinking for renamed/moved files, and missing-file protection (metadata & lyrics are preserved).
 - Refined **generic metadata**: Title, multi-value Artists, Composers, Album, Album Artists, Track/Total, Disc/Total, Year, multi-value Genres, Cover art (with drag-and-drop), Comment.
 - Structured **multi-language lyrics**: Import `.lrc` (UTF-8, GB18030/GBK, Shift-JIS, UTF-16) or plain text, edit timestamps and arbitrary translation languages, live synchronized LRC preview, and embedded compilation (MP3 `USLT` / FLAC `LYRICS`, clearing conflicting `SYLT`).
-- **Loudness normalization**: EBU R128 `-18 LUFS` ReplayGain 2.0 tags (non-destructive), optional 2-pass `loudnorm` baking for players without ReplayGain support, or `none`.
+- **Loudness normalization**: EBU R128 `-18 LUFS` ReplayGain 2.0 tags (non-destructive), optional baking (peak-safe pure linear gain by default, or 2-pass `loudnorm` for players without ReplayGain support), or `none`. Audio is never re-encoded unless format, baking, or an explicit sample rate requires it.
 - **Flexible lyrics export**: `embed`, `sidecar` (`.lrc`), `both`, or `none`, with `bilingual_same_ts`, `bilingual_inline`, or `original_only` templates.
 - Modern **three-pane Qt6 GUI**: sidebar navigation with live counts, track table with cover thumbnails and status badges, inspector with unsaved-change protection.
 
@@ -78,7 +78,7 @@ uv run pytest -v
 flowchart LR
     S["目录歌曲源（只读）"] -->|"手动扫描 + 指纹重连"| W["工作区真源（纯文本 JSON + 封面）"]
     W -->|"本地 SQLite 缓存"| UI["现代三栏桌面界面（PySide6）"]
-    W -->|"自由选曲 + 导出配置"| E["导出曲库（MP3 / FLAC / 直通）"]
+    W -->|"自由选曲 + 导出配置"| E["导出曲库（MP3 / FLAC / 原格式）"]
 ```
 
 - **只读歌曲源**：永远不会修改、移动或删除你的原始 `.mp3` / `.flac` 文件。
@@ -91,7 +91,7 @@ flowchart LR
 - **多目录歌曲源**：支持递归扫描、按内容指纹自动认回外部改名/移动的文件，原文件缺失时仅标记状态而不删除已编辑的元数据与歌词。
 - **精炼通用元数据**：标题、多值艺术家、作曲、专辑、专辑艺术家、曲目号/总数、碟号/总数、年份、多值流派、封面（支持拖放更换）与备注。
 - **结构化多语歌词**：支持导入 `.lrc`（自动兼容 UTF-8 / GB18030 / Shift-JIS / UTF-16）与纯文本，编辑时间轴与任意语种译文，提供实时同步 LRC 预览，并编译内嵌至音频（MP3 `USLT` / FLAC `LYRICS`，主动清除冲突 `SYLT`）。
-- **响度标准化**：支持 EBU R128 `-18 LUFS` ReplayGain 2.0 无损标签、可选两遍 `loudnorm` 烘焙（兼容不支持 ReplayGain 的播放器）或关闭（`none`）。
+- **响度标准化**：支持 EBU R128 `-18 LUFS` ReplayGain 2.0 无损标签、可选响度烘焙（默认纯线性防爆音调整，可选两遍 `loudnorm` 动态压限，兼容不支持 ReplayGain 的播放器）或关闭（`none`）。遵循“无必要不重编码”原则，仅在格式变化、启用烘焙或显式重采样时才重编码音频。
 - **灵活歌词导出模式**：支持 `embed`（内嵌）、`sidecar`（外置 `.lrc`）、`both`（两者兼有）或 `none`（不导出），排版支持同时间戳双行（`bilingual_same_ts`）、单行拼接（`bilingual_inline`）或仅原文（`original_only`）。
 - **现代三栏 Qt6 界面**：左侧导航与实时计数、中间带封面缩略图与状态徽标的曲目列表、右侧带未保存变更保护的检视器。
 

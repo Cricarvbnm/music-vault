@@ -209,6 +209,8 @@ class MP3FormatHandler:
             "REPLAYGAIN_TRACK_GAIN",
             "REPLAYGAIN_TRACK_PEAK",
             "REPLAYGAIN_REFERENCE_LOUDNESS",
+            "REPLAYGAIN_ALBUM_GAIN",
+            "REPLAYGAIN_ALBUM_PEAK",
         ):
             tags.delall(f"TXXX:{desc}")
 
@@ -242,7 +244,7 @@ class MP3FormatHandler:
             tags.add(APIC(encoding=3, mime=_detect_mime(cover_bytes), type=3, desc="Cover", data=cover_bytes))
         if lyrics_text and lyrics_text.strip() and profile.lyrics_mode in ("embed", "both"):
             tags.add(USLT(encoding=3, lang="eng", desc="", text=lyrics_text))
-        if loudness is not None and profile.loudness in ("replaygain", "bake"):
+        if loudness is not None and profile.loudness == "replaygain":
             tags.add(TXXX(encoding=3, desc="REPLAYGAIN_TRACK_GAIN", text=[f"{loudness.track_gain_db:+.2f} dB"]))
             tags.add(TXXX(encoding=3, desc="REPLAYGAIN_TRACK_PEAK", text=[f"{loudness.track_peak_linear:.6f}"]))
             tags.add(TXXX(encoding=3, desc="REPLAYGAIN_REFERENCE_LOUDNESS", text=[f"{loudness.reference_lufs:.2f} LUFS"]))
@@ -350,6 +352,8 @@ class FLACFormatHandler:
             "replaygain_track_gain",
             "replaygain_track_peak",
             "replaygain_reference_loudness",
+            "replaygain_album_gain",
+            "replaygain_album_peak",
         ):
             if key in audio.tags:
                 del audio.tags[key]
@@ -384,7 +388,7 @@ class FLACFormatHandler:
             audio.tags["comment"] = [meta.comment.strip()]
         if lyrics_text and lyrics_text.strip() and profile.lyrics_mode in ("embed", "both"):
             audio.tags["lyrics"] = [lyrics_text]
-        if loudness is not None and profile.loudness in ("replaygain", "bake"):
+        if loudness is not None and profile.loudness == "replaygain":
             audio.tags["replaygain_track_gain"] = [f"{loudness.track_gain_db:+.2f} dB"]
             audio.tags["replaygain_track_peak"] = [f"{loudness.track_peak_linear:.6f}"]
             audio.tags["replaygain_reference_loudness"] = [f"{loudness.reference_lufs:.2f} LUFS"]

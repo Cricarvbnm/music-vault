@@ -126,6 +126,24 @@ QLabel#mutedText {{
     font-size: 12px;
 }}
 
+QLabel#warnText {{
+    color: #fbbf24;
+    font-size: 12px;
+    background-color: #2b2212;
+    border: 1px solid #59431d;
+    border-radius: 6px;
+    padding: 6px 10px;
+}}
+
+QLabel#behaviorBanner {{
+    color: #c7d5f0;
+    font-size: 12px;
+    background-color: #141c2c;
+    border: 1px solid #24365a;
+    border-radius: 6px;
+    padding: 7px 10px;
+}}
+
 QLabel#monoText {{
     font-family: "Cascadia Code", "Consolas", "SFMono-Regular", monospace;
     font-size: 12px;
