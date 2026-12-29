@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QHBoxLayout,
     QLineEdit,
+    QLabel,
     QMessageBox,
     QPushButton,
     QVBoxLayout,
@@ -29,7 +30,7 @@ class SourceDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("添加目录歌曲源" if not path else "编辑目录歌曲源")
-        self.resize(520, 190)
+        self.resize(520, 220)
 
         layout = QVBoxLayout(self)
         form = QFormLayout()
@@ -39,7 +40,7 @@ class SourceDialog(QDialog):
 
         path_row = QHBoxLayout()
         self.path_edit = QLineEdit(path)
-        self.path_edit.setPlaceholderText("选择只读音乐文件夹路径...")
+        self.path_edit.setPlaceholderText("选择音乐文件夹路径...")
         browse_btn = QPushButton("浏览...")
         browse_btn.clicked.connect(self._browse)
         path_row.addWidget(self.path_edit, 1)
@@ -53,13 +54,18 @@ class SourceDialog(QDialog):
         form.addRow("选项:", self.recursive_chk)
         layout.addLayout(form)
 
+        hint_lbl = QLabel("提示：软件仅以只读方式扫描此目录，不会修改、移动或删除你的原文件。")
+        hint_lbl.setObjectName("mutedText")
+        hint_lbl.setWordWrap(True)
+        layout.addWidget(hint_lbl)
+
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         btns.accepted.connect(self._on_accept)
         btns.rejected.connect(self.reject)
         layout.addWidget(btns)
 
     def _browse(self) -> None:
-        chosen = QFileDialog.getExistingDirectory(self, "选择音乐文件夹（只读）")
+        chosen = QFileDialog.getExistingDirectory(self, "选择音乐文件夹")
         if chosen:
             self.path_edit.setText(chosen)
             if not self.name_edit.text().strip():

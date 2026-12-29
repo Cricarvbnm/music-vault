@@ -142,6 +142,22 @@ QPushButton#dangerBtn:hover {
     background-color: #4f2a30;
 }
 
+QPushButton#iconBtn {
+    padding: 0px;
+    font-size: 15px;
+    font-weight: 700;
+    background-color: #222734;
+    border: 1px solid #323a4d;
+    border-radius: 6px;
+    color: #dce2f0;
+}
+
+QPushButton#iconBtn:hover {
+    background-color: #2f384c;
+    border-color: #5a87e8;
+    color: #ffffff;
+}
+
 QTableWidget {
     background-color: #191c24;
     alternate-background-color: #1d212a;
