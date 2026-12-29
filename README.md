@@ -37,7 +37,8 @@ Requires Python 3.12+ and [`uv`](https://docs.astral.sh/uv/).
 
 ```bash
 uv sync
-uv run music-vault
+uv run music-vault gui      # or: uv run music-vault-gui
+uv run music-vault --help   # AI-first JSON CLI
 ```
 
 ### Development & Tests
@@ -54,11 +55,16 @@ uv run pytest -v
 - **Single-track diff scraping**: Query multiple metadata/lyrics sources in parallel, compare current vs. candidate values per field (empty fields pre-checked, existing values protected), mix metadata from source A and lyrics from source B.
 - **Safe batch scraping**: Preview matches for multiple tracks and **only fill empty fields, missing covers, and missing lyrics**—existing values are never overwritten.
 
+### Phase 3 Features (AI-First JSON CLI)
+
+- **Lean zero-Qt JSON CLI**: `music-vault` is now the CLI entry point (`music-vault gui` / `music-vault-gui` launches the desktop app). Built purely on Python stdlib `argparse` with UTF-8 JSON output, structured error envelopes, `schema` self-discovery (`lyrics` / `track-patch` / `export-profile`), granular `scrape --fields`, orthogonal `--folder` + `--view` filters, and full end-to-end coverage. See [docs/cli.md](docs/cli.md).
+
 ### Roadmap
 
 - Phase 1: General-purpose offline core & modern 3-pane desktop GUI (`mp3` / `flac`).
-- Phase 2 (current): Unified subprocess JSON Lines sources, built-in open providers, diff scraping, safe fill-empty batch scraping, and source debugger.
-- Future: Additional audio formats (`m4a`, `ogg`, `opus`) via `AudioFormatHandler`, optional CLI / automation layer.
+- Phase 2: Unified subprocess JSON Lines sources, built-in open providers, diff scraping, safe fill-empty batch scraping, and source debugger.
+- Phase 3 (current): Lean AI-first JSON CLI covering the complete workflow with zero extra dependencies.
+- Future: Additional audio formats (`m4a`, `ogg`, `opus`) via `AudioFormatHandler`.
 
 ---
 
@@ -95,7 +101,8 @@ flowchart LR
 
 ```bash
 uv sync
-uv run music-vault
+uv run music-vault gui      # or: uv run music-vault-gui
+uv run music-vault --help   # AI-first JSON CLI
 ```
 
 ### 开发与测试
@@ -112,8 +119,13 @@ uv run pytest -v
 - **单曲精细刮削**：并发查询多源、逐字段 Diff 勾选对比（空字段默认勾选，已有值默认保护），支持元数据与歌词跨源混搭。
 - **安全批量刮削**：批量匹配预览后**仅补齐空字段、缺失封面与缺失歌词**，已有值强制锁定不覆盖。
 
+### Phase 3 功能（面向 AI 的精简 JSON CLI）
+
+- **零 Qt 依赖 JSON CLI**：`music-vault` 现为 CLI 主入口（`music-vault gui` 或 `music-vault-gui` 启动桌面端）。基于 Python 标准库 `argparse`，默认输出 UTF-8 JSON，统一错误信封与退出码，内置 `schema` 自省（`lyrics` / `track-patch` / `export-profile`）、`scrape --fields` 字段级挑选与正交过滤，完整覆盖全流程闭环。详见 [docs/cli.md](docs/cli.md)。
+
 ### 路线图
 
 - Phase 1：通用离线核心与现代三栏桌面端界面（支持 `mp3` / `flac`）。
-- Phase 2（当前）：统一子进程 JSON Lines 数据源引擎、3 个内置开放源、单曲 Diff 刮削、安全批量补齐与源调试器。
-- 后续计划：通过 `AudioFormatHandler` 扩展更多音频格式（`m4a`、`ogg`、`opus`）、可选 CLI / 自动化层。
+- Phase 2：统一子进程 JSON Lines 数据源引擎、3 个内置开放源、单曲 Diff 刮削、安全批量补齐与源调试器。
+- Phase 3（当前）：面向 AI 的精简 JSON CLI，零新增依赖覆盖全流程闭环。
+- 后续计划：通过 `AudioFormatHandler` 扩展更多音频格式（`m4a`、`ogg`、`opus`）。
