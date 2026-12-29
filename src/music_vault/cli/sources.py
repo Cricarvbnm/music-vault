@@ -136,12 +136,19 @@ def _cmd_source_test(args: argparse.Namespace) -> dict[str, Any]:
         artist=args.artist or "",
         artists=[args.artist] if args.artist else [],
         album=args.album or "",
+        duration_ms=args.duration_ms,
         keyword=" ".join(p for p in (args.title, args.artist or "") if p).strip(),
     )
     settings = registry.get_effective_settings(src.manifest.id)
     with SourceRunner(proxy_url=effective_proxy(args)) as runner:
         trace = runner.invoke(src, action, query.to_protocol_dict(), settings=settings)
-    return trace.model_dump()
+    dumped = trace.model_dump()
+    if args.compact and isinstance(dumped.get("result"), list):
+        dumped["result"] = [
+            {k: v for k, v in item.items() if k != "extra"} if isinstance(item, dict) else item
+            for item in dumped["result"]
+        ]
+    return dumped
 
 
 def register(sub: Any) -> None:
@@ -177,4 +184,6 @@ def register(sub: Any) -> None:
     p.add_argument("--title", required=True)
     p.add_argument("--artist")
     p.add_argument("--album")
+    p.add_argument("--duration-ms", type=int, dest="duration_ms")
+    p.add_argument("--compact", action="store_true", help="Strip raw extra payloads from result items.")
     p.set_defaults(handler=_cmd_source_test)

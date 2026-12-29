@@ -304,8 +304,12 @@ def test_cli_full_offline_library_and_export_loop(tmp_path: Path, capsys: Any) -
 
     code, exp1, _ = _run_cli(capsys, g, ["export", "run", "--profile", "portable-mp3", "--folder", fid])
     assert code == 0 and exp1["exported"] == 2
+    assert len(exp1["items"]) == 2
+    assert all(it["status"] == "exported" and it["output"].endswith(".mp3") for it in exp1["items"])
     code, exp2, _ = _run_cli(capsys, g, ["export", "run", "--profile", "portable-mp3", "--folder", fid])
     assert code == 0 and exp2["skipped"] == 2
+    assert len(exp2["items"]) == 2
+    assert all(it["status"] == "skipped" for it in exp2["items"])
 
 
 def test_cli_sources_and_scrape_loop_with_mock(tmp_path: Path, capsys: Any) -> None:
@@ -398,3 +402,218 @@ def test_cli_sources_and_scrape_loop_with_mock(tmp_path: Path, capsys: Any) -> N
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_cli_ai_ergonomics_features(tmp_path: Path, capsys: Any) -> None:
+    ffmpeg_exe = resolve_ffmpeg()
+    music_dir = tmp_path / "music"
+    music_dir.mkdir()
+    alpha_mp3 = music_dir / "Alpha Song - Artist One.mp3"
+    beta_mp3 = music_dir / "Beta Song - Artist Two.mp3"
+    _gen_mp3(ffmpeg_exe, alpha_mp3, freq=440)
+    _gen_mp3(ffmpeg_exe, beta_mp3, freq=550)
+
+    ws_dir = tmp_path / "ws"
+    cache_db = tmp_path / "cache.sqlite3"
+    sources_dir = tmp_path / "sources"
+    g = ["--workspace", str(ws_dir), "--cache-db", str(cache_db), "--sources-dir", str(sources_dir)]
+
+    # 1. Global override flags placed AFTER subcommand
+    code, st_after, _ = _run_cli(
+        capsys,
+        [],
+        ["status", "--workspace", str(ws_dir), "--cache-db", str(cache_db), "--sources-dir", str(sources_dir)],
+    )
+    assert code == 0 and st_after["counts"]["all"] == 0
+
+    # 2. config set guard refuses global mutation when --workspace override is active
+    code, _, err = _run_cli(capsys, g, ["config", "set", "--proxy", "http://127.0.0.1:9999"])
+    assert code == 2 and err["error"]["code"] == "VALIDATION_ERROR"
+    code, cfg_ok, _ = _run_cli(capsys, g, ["config", "set", "--ffmpeg", ffmpeg_exe])
+    assert code == 0 and cfg_ok["ffmpeg_path"] == ffmpeg_exe
+
+    # Scan tracks
+    code, fld, _ = _run_cli(capsys, g, ["folder", "add", str(music_dir)])
+    assert code == 0
+    fid = fld["id"]
+    code, _, _ = _run_cli(capsys, g, ["folder", "scan", fid])
+    assert code == 0
+
+    # 3. track list filtering, sorting, and field projection
+    code, full_list, _ = _run_cli(capsys, g, ["track", "list"])
+    t_alpha = next(t for t in full_list["tracks"] if "Alpha" in t["title"])
+    t_beta = next(t for t in full_list["tracks"] if "Beta" in t["title"])
+    _run_cli(capsys, g, ["track", "edit", t_alpha["track_id"], "--year", "2020", "--album", "Z Album"])
+    _run_cli(capsys, g, ["track", "edit", t_beta["track_id"], "--album", "A Album"])
+
+    code, flt, _ = _run_cli(
+        capsys,
+        g,
+        [
+            "track",
+            "list",
+            "--format",
+            "mp3",
+            "--missing-field",
+            "year,genres",
+            "--sort",
+            "album",
+            "--desc",
+            "--fields",
+            "track_id,title",
+        ],
+    )
+    assert code == 0 and flt["count"] == 1
+    assert set(flt["tracks"][0].keys()) == {"track_id", "title"}
+    assert flt["tracks"][0]["track_id"] == t_beta["track_id"]
+
+    code, _, err = _run_cli(capsys, g, ["track", "list", "--fields", "nonexistent"])
+    assert code == 2 and err["error"]["code"] == "VALIDATION_ERROR"
+
+    # 4. track loudness measurement, cache hit, retargeting, and dry-run
+    code, l_dry, _ = _run_cli(capsys, g, ["track", "loudness", t_alpha["track_id"], "--dry-run"])
+    assert code == 0 and l_dry["cached"] is False and l_dry["dry_run"] is True
+    code, l1, _ = _run_cli(capsys, g, ["track", "loudness", t_alpha["track_id"]])
+    assert code == 0 and l1["cached"] is False and l1["loudness"]["reference_lufs"] == -18.0
+    code, l2, _ = _run_cli(capsys, g, ["track", "loudness", t_alpha["track_id"], "--target-lufs", "-14.0"])
+    assert code == 0 and l2["cached"] is True and l2["target_lufs"] == -14.0
+    assert l2["loudness"]["reference_lufs"] == -14.0
+
+    # 5. Scrape compact preview, --verbose, --search-id drift-free apply, and source test --duration-ms/--compact
+    log_file = tmp_path / "scrape_calls.log"
+    src_dir = tmp_path / "counting_mock"
+    src_dir.mkdir()
+    manifest = {
+        "schemaVersion": 1,
+        "id": "mock.counting",
+        "name": "Counting Mock",
+        "version": "1.0.0",
+        "command": ["{python}", "{source_dir}/source.py"],
+        "capabilities": ["metadata", "lyrics"],
+        "supportsDetail": False,
+        "persistent": False,
+        "timeoutSec": 10,
+        "rateLimitMs": 0,
+    }
+    (src_dir / "source.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    script = f"""
+import json, sys
+from pathlib import Path
+log = Path({str(log_file)!r})
+for line in sys.stdin:
+    req = json.loads(line)
+    act = req.get("action")
+    rid = req.get("id")
+    payload = req.get("payload") or {{}}
+    with log.open("a", encoding="utf-8") as f:
+        f.write(f"{{act}}|{{payload.get('durationMs')}}\\n")
+    if act == "searchMetadata":
+        res = [{{
+            "id": "cm1",
+            "title": "Alpha Song",
+            "artists": ["Artist One"],
+            "album": "Scraped Album",
+            "durationMs": 1000,
+            "extra": {{"big": "x" * 200}},
+        }}]
+    elif act == "searchLyrics":
+        res = [{{
+            "id": "cl1",
+            "title": "Alpha Song",
+            "artists": ["Artist One"],
+            "durationMs": 1000,
+            "hasSynced": True,
+            "extra": {{
+                "syncedLyrics": "[00:00.10]Line 1\\n[00:01.00]Line 2\\n[00:02.00]Line 3\\n[00:03.00]Line 4\\n",
+                "plainLyrics": "Line 1\\nLine 2\\nLine 3\\nLine 4\\n",
+            }},
+        }}]
+    elif act == "getLyrics":
+        res = {{"format": "lrc", "lang": "en", "lrc": (payload.get("extra") or {{}}).get("syncedLyrics", "")}}
+    else:
+        res = []
+    sys.stdout.write(json.dumps({{"id": rid, "ok": True, "result": res}}) + "\\n")
+    sys.stdout.flush()
+"""
+    (src_dir / "source.py").write_text(script.strip() + "\n", encoding="utf-8")
+    for builtin_id in ("builtin.musicbrainz", "builtin.itunes", "builtin.lrclib"):
+        _run_cli(capsys, g, ["source", "disable", builtin_id])
+    _run_cli(capsys, g, ["source", "add", str(src_dir), "--link"])
+
+    # source test --duration-ms --compact
+    code, stest, _ = _run_cli(
+        capsys,
+        g,
+        ["source", "test", "mock.counting", "--lyrics", "--title", "Alpha Song", "--duration-ms", "1234", "--compact"],
+    )
+    assert code == 0 and stest["ok"] is True
+    assert "extra" not in stest["result"][0]
+    assert "searchLyrics|1234" in log_file.read_text(encoding="utf-8")
+
+    # Compact metadata preview omits extra & unchanged diffs; --verbose keeps them
+    code, mprev, _ = _run_cli(capsys, g, ["scrape", "metadata", t_alpha["track_id"], "--limit", "5"])
+    assert code == 0 and mprev["search_id"].startswith("srch_")
+    assert "extra" not in mprev["candidates"][0]
+    assert all(d["is_different"] for d in mprev["candidates"][0]["diff"])
+
+    code, mverb, _ = _run_cli(capsys, g, ["scrape", "metadata", t_alpha["track_id"], "--limit", "5", "--verbose"])
+    assert code == 0 and "extra" in mverb["candidates"][0]
+    assert any(not d["is_different"] for d in mverb["candidates"][0]["diff"])
+
+    # Compact lyrics preview omits extra & includes lyrics_preview
+    code, lprev, _ = _run_cli(capsys, g, ["scrape", "lyrics", t_alpha["track_id"], "--limit", "5"])
+    assert code == 0 and lprev["search_id"].startswith("srch_")
+    assert "extra" not in lprev["candidates"][0]
+    assert "Line 1" in lprev["candidates"][0]["lyrics_preview"]
+    assert "Line 4" not in lprev["candidates"][0]["lyrics_preview"]
+
+    # Drift-free --apply --search-id MUST NOT call searchLyrics / searchMetadata again
+    before_lines = log_file.read_text(encoding="utf-8").splitlines()
+    code, mapp, _ = _run_cli(
+        capsys,
+        g,
+        ["scrape", "metadata", t_alpha["track_id"], "--apply", "--search-id", mprev["search_id"], "--pick", "1", "--fields", "album", "--overwrite"],
+    )
+    assert code == 0 and mapp["applied"] is True and mapp["search_id"] == mprev["search_id"]
+    assert mapp["meta"]["album"] == "Scraped Album"
+    after_meta_lines = log_file.read_text(encoding="utf-8").splitlines()
+    assert len(after_meta_lines) == len(before_lines)
+
+    code, lapp, _ = _run_cli(
+        capsys,
+        g,
+        ["scrape", "lyrics", t_alpha["track_id"], "--apply", "--search-id", lprev["search_id"], "--pick", "1"],
+    )
+    assert code == 0 and lapp["applied"] is True and lapp["line_count"] == 4
+    after_lyr_lines = log_file.read_text(encoding="utf-8").splitlines()
+    assert len(after_lyr_lines) == len(before_lines) + 1
+    assert after_lyr_lines[-1].startswith("getLyrics|")
+
+    # Wrong track_id with search_id -> exit 3 NOT_FOUND
+    code, _, err = _run_cli(
+        capsys,
+        g,
+        ["scrape", "lyrics", t_beta["track_id"], "--apply", "--search-id", lprev["search_id"], "--pick", "1"],
+    )
+    assert code == 3 and err["error"]["code"] == "NOT_FOUND"
+
+    # 6. Export record then test track delete (explicit + --orphaned) cleans export state, never touches source files
+    code, exp_res, _ = _run_cli(capsys, g, ["export", "run", "--profile", "portable-mp3", "--folder", fid])
+    assert code == 0 and exp_res["exported"] == 2
+    assert len(exp_res["items"]) == 2
+
+    code, del_dry, _ = _run_cli(capsys, g, ["track", "delete", t_alpha["track_id"], "--dry-run"])
+    assert code == 0 and del_dry["dry_run"] is True and del_dry["count"] == 1
+    code, del_one, _ = _run_cli(capsys, g, ["track", "delete", t_alpha["track_id"]])
+    assert code == 0 and del_one["deleted"] == [t_alpha["track_id"]]
+    assert alpha_mp3.is_file()
+
+    # Remove folder -> remaining track becomes orphaned -> delete --orphaned
+    code, _, _ = _run_cli(capsys, g, ["folder", "remove", fid])
+    assert code == 0
+    code, del_orph, _ = _run_cli(capsys, g, ["track", "delete", "--orphaned"])
+    assert code == 0 and del_orph["deleted"] == [t_beta["track_id"]]
+    assert beta_mp3.is_file()
+
+    export_state = json.loads((ws_dir / "export-state.json").read_text(encoding="utf-8"))
+    assert export_state["records"] == {}

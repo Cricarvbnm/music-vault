@@ -125,8 +125,9 @@ def open_workspace(args: argparse.Namespace, sync: bool = False) -> Workspace:
 
 
 def effective_proxy(args: argparse.Namespace) -> str:
-    if args.proxy is not None:
-        return args.proxy.strip()
+    global_proxy = getattr(args, "global_proxy", None)
+    if global_proxy is not None:
+        return str(global_proxy).strip()
     return load_app_settings().proxy_url.strip()
 
 

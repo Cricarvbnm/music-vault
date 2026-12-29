@@ -285,6 +285,7 @@ def export_tracks(
         "retagged": 0,
         "skipped": 0,
         "errors": [],
+        "items": [],
     }
     total = len(track_ids)
     for idx, tid in enumerate(track_ids, start=1):
@@ -293,6 +294,7 @@ def export_tracks(
         try:
             res = export_track(workspace, tid, profile_id=profile_id, force=force, state=state, save_state=False)
             summary[res["status"]] += 1
+            summary["items"].append(res)
         except Exception as exc:
             summary["errors"].append({"track_id": tid, "error": str(exc)})
     workspace.save_export_state(state)

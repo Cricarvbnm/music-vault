@@ -83,6 +83,12 @@ def _cmd_config_show(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def _cmd_config_set(args: argparse.Namespace) -> dict[str, Any]:
+    if args.workspace and (args.workspace_dir is not None or args.proxy is not None) and not args.allow_global:
+        raise CliError(
+            "VALIDATION_ERROR",
+            "Refusing to modify global app settings (--workspace-dir / --proxy) while --workspace override is active; pass --global to confirm.",
+            exit_code=2,
+        )
     settings = load_app_settings()
     changed_app = False
     if args.workspace_dir is not None:
@@ -159,6 +165,12 @@ def register(sub: Any) -> None:
     p.add_argument("--workspace-dir", dest="workspace_dir")
     p.add_argument("--proxy")
     p.add_argument("--ffmpeg")
+    p.add_argument(
+        "--global",
+        action="store_true",
+        dest="allow_global",
+        help="Allow modifying global user settings even when --workspace override is active.",
+    )
     p.set_defaults(handler=_cmd_config_set)
 
     p_fld = sub.add_parser("folder", help="Manage read-only local music directories.")

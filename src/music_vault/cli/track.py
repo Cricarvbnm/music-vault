@@ -6,6 +6,8 @@ import argparse
 from pathlib import Path
 from typing import Any
 
+from ..audio.ffmpeg_tools import measure_loudness_ebur128, resolve_ffmpeg
+from ..audio.loudness import REPLAYGAIN_STANDARD_LUFS, retarget_loudness_info
 from ..audio.lyrics import compile_lrc, merge_lrc_translations, parse_lrc, read_text_with_fallback
 from ..domain.models import LyricsDocument, TrackMeta
 from ..storage.fs_utils import is_valid_image_bytes
@@ -20,20 +22,90 @@ from .common import (
     read_json_arg,
 )
 
+_TRACK_LIST_FIELDS = frozenset(
+    {
+        "track_id",
+        "source_id",
+        "title",
+        "artists",
+        "composers",
+        "album",
+        "genres",
+        "year",
+        "source_format",
+        "duration_ms",
+        "cover_hash",
+        "has_cover",
+        "has_lyrics",
+        "is_missing",
+    }
+)
+_MISSING_FIELD_CHOICES = frozenset({"album", "year", "genres", "composers", "artists", "cover", "lyrics"})
+_SORT_CHOICES = ("title", "duration", "year", "album", "format")
+
+
+def _parse_csv_arg(raw_items: list[str] | str | None, allowed: frozenset[str], flag_name: str) -> list[str]:
+    if not raw_items:
+        return []
+    parts_src = [raw_items] if isinstance(raw_items, str) else raw_items
+    values: list[str] = []
+    for raw in parts_src:
+        for item in raw.split(","):
+            val = item.strip()
+            if val:
+                values.append(val)
+    if not values:
+        raise CliError("VALIDATION_ERROR", f"{flag_name} cannot be empty.", exit_code=2)
+    unknown = sorted(set(values) - allowed)
+    if unknown:
+        raise CliError("VALIDATION_ERROR", f"Unknown values in {flag_name}: {', '.join(unknown)}", exit_code=2)
+    return list(dict.fromkeys(values))
+
+
+def _row_missing_field(row: dict[str, Any], field_name: str) -> bool:
+    if field_name == "cover":
+        return not bool(row.get("has_cover"))
+    if field_name == "lyrics":
+        return not bool(row.get("has_lyrics"))
+    val = row.get(field_name)
+    if isinstance(val, list):
+        return len(val) == 0
+    return not str(val or "").strip()
+
 
 def _cmd_track_list(args: argparse.Namespace) -> dict[str, Any]:
     ws = open_workspace(args, sync=True)
+    missing_fields = _parse_csv_arg(args.missing_field, _MISSING_FIELD_CHOICES, "--missing-field")
+    selected_fields = _parse_csv_arg(args.fields, _TRACK_LIST_FIELDS, "--fields")
+
     rows = ws.ensure_cache().query_tracks(
         ws.workspace_key,
         view=args.view,
         source_id=args.folder,
         search=args.query or "",
     )
+    if args.format:
+        fmt = args.format.lower()
+        rows = [r for r in rows if str(r.get("source_format") or "").lower() == fmt]
+    if missing_fields:
+        rows = [r for r in rows if all(_row_missing_field(r, f) for f in missing_fields)]
+
+    sort_key_map = {
+        "title": lambda r: (str(r.get("title") or "").lower(), str(r.get("track_id") or "")),
+        "duration": lambda r: (int(r.get("duration_ms") or 0), str(r.get("track_id") or "")),
+        "year": lambda r: (str(r.get("year") or ""), str(r.get("title") or "").lower()),
+        "album": lambda r: (str(r.get("album") or "").lower(), str(r.get("title") or "").lower()),
+        "format": lambda r: (str(r.get("source_format") or "").lower(), str(r.get("title") or "").lower()),
+    }
+    rows.sort(key=sort_key_map[args.sort], reverse=bool(args.desc))
+
     total = len(rows)
     offset = max(0, args.offset)
     if args.limit < 0:
         raise CliError("VALIDATION_ERROR", "--limit must be >= 0.", exit_code=2)
     page = rows[offset:] if args.limit == 0 else rows[offset : offset + args.limit]
+    if selected_fields:
+        page = [{k: r[k] for k in selected_fields} for r in page]
     return {
         "total": total,
         "offset": offset,
@@ -218,6 +290,66 @@ def _cmd_track_lyrics_export(args: argparse.Namespace) -> dict[str, Any]:
     return {"track_id": args.track_id, "lrc": lrc}
 
 
+def _cmd_track_delete(args: argparse.Namespace) -> dict[str, Any]:
+    if not (args.track_ids or args.orphaned or args.missing_source):
+        raise CliError(
+            "USAGE_ERROR",
+            "Specify explicit track IDs or at least one selector (--orphaned, --missing-source).",
+            exit_code=2,
+        )
+    ws = open_workspace(args, sync=True)
+    targets: list[str] = []
+    for tid in args.track_ids:
+        load_track_or_404(ws, tid)
+        targets.append(tid)
+    if args.orphaned:
+        known_sources = {s.id for s in ws.load_config().sources}
+        rows = ws.ensure_cache().query_tracks(ws.workspace_key, view="all")
+        targets.extend(str(r["track_id"]) for r in rows if r["source_id"] not in known_sources)
+    if args.missing_source:
+        rows = ws.ensure_cache().query_tracks(ws.workspace_key, view="missing_source")
+        targets.extend(str(r["track_id"]) for r in rows)
+    targets = list(dict.fromkeys(targets))
+
+    if not args.dry_run and targets:
+        deleted_set = set(targets)
+        for tid in targets:
+            ws.delete_track_record(tid)
+        state = ws.load_export_state()
+        pruned_records = {k: v for k, v in state.records.items() if v.track_id not in deleted_set}
+        if len(pruned_records) != len(state.records):
+            state.records = pruned_records
+            ws.save_export_state(state)
+    return {"dry_run": bool(args.dry_run), "count": len(targets), "deleted": targets}
+
+
+def _cmd_track_loudness(args: argparse.Namespace) -> dict[str, Any]:
+    ws = open_workspace(args, sync=False)
+    meta = load_track_or_404(ws, args.track_id)
+    cached = False
+    base_loudness = meta.loudness
+    if base_loudness is not None and base_loudness.reference_lufs == REPLAYGAIN_STANDARD_LUFS and not args.recompute:
+        cached = True
+    else:
+        src_path = ws.resolve_source_file(meta)
+        if src_path is None or not src_path.is_file():
+            raise CliError("NOT_FOUND", f"Source audio missing for track: {args.track_id}", exit_code=3)
+        cfg = ws.load_config()
+        ffmpeg_exe = resolve_ffmpeg(cfg.ffmpeg_path)
+        base_loudness = measure_loudness_ebur128(src_path, ffmpeg_exe, target_lufs=REPLAYGAIN_STANDARD_LUFS)
+        if not args.dry_run:
+            meta.loudness = base_loudness
+            ws.save_track_meta(meta)
+    targeted = retarget_loudness_info(base_loudness, args.target_lufs)
+    return {
+        "track_id": meta.track_id,
+        "cached": cached,
+        "dry_run": bool(args.dry_run),
+        "target_lufs": args.target_lufs,
+        "loudness": targeted.model_dump(),
+    }
+
+
 def _cmd_track_lyrics_clear(args: argparse.Namespace) -> dict[str, Any]:
     ws = open_workspace(args, sync=False)
     load_track_or_404(ws, args.track_id)
@@ -234,9 +366,28 @@ def register(sub: Any) -> None:
     p.add_argument("--view", choices=VIEW_CHOICES, default="all")
     p.add_argument("--folder")
     p.add_argument("--query")
+    p.add_argument("--format", choices=("mp3", "flac"))
+    p.add_argument("--missing-field", action="append", dest="missing_field", help="Filter missing fields (comma-separated or repeatable).")
+    p.add_argument("--sort", choices=_SORT_CHOICES, default="title")
+    p.add_argument("--desc", action="store_true")
+    p.add_argument("--fields", help="Comma-separated track fields to project.")
     p.add_argument("--limit", type=int, default=100, help="Max items (0 = all).")
     p.add_argument("--offset", type=int, default=0)
     p.set_defaults(handler=_cmd_track_list)
+
+    p = sub_trk.add_parser("delete", help="Delete track metadata record(s) from workspace ONLY (never touches source files).")
+    p.add_argument("track_ids", nargs="*")
+    p.add_argument("--orphaned", action="store_true", help="Delete tracks whose source_id is not in configured folders.")
+    p.add_argument("--missing-source", action="store_true", dest="missing_source", help="Delete tracks marked missing_source.")
+    p.add_argument("--dry-run", action="store_true")
+    p.set_defaults(handler=_cmd_track_delete)
+
+    p = sub_trk.add_parser("loudness", help="Measure (or return cached) EBU R128 loudness for a track.")
+    p.add_argument("track_id")
+    p.add_argument("--target-lufs", type=float, default=-18.0, dest="target_lufs")
+    p.add_argument("--recompute", action="store_true")
+    p.add_argument("--dry-run", action="store_true")
+    p.set_defaults(handler=_cmd_track_loudness)
 
     p = sub_trk.add_parser("show", help="Show full metadata and lyrics summary for a track.")
     p.add_argument("track_id")
