@@ -13,6 +13,7 @@ import requests
 
 from ..audio.lyrics import merge_lrc_translations, parse_lrc
 from ..domain.models import LyricLine, LyricsDocument, TrackMeta
+from ..storage.fs_utils import is_valid_image_bytes
 from ..storage.workspace import Workspace
 from .models import (
     LyricsCandidate,
@@ -242,6 +243,98 @@ def search_lyrics_multi(
     return candidates, traces
 
 
+def _build_track_search_query(
+    title: str,
+    artist: str,
+    album: str,
+    duration_ms: int | None,
+) -> SearchQuery:
+    return SearchQuery(
+        title=title,
+        artist=artist,
+        artists=[artist] if artist else [],
+        album=album,
+        duration_ms=duration_ms,
+        keyword=" ".join(p for p in (title, artist) if p).strip(),
+    )
+
+
+def search_metadata_for_track(
+    registry: SourceRegistry,
+    runner: SourceRunner,
+    meta: TrackMeta,
+    *,
+    title: str | None = None,
+    artist: str = "",
+    album: str = "",
+    source_ids: list[str] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> tuple[list[MetadataCandidate], list[SourceExecutionTrace]]:
+    """Search metadata for a track and re-score locally with track artists when artist filter is omitted."""
+    q_title = (title if title is not None else meta.title).strip()
+    q_artist = artist.strip()
+    q_album = album.strip()
+    query = _build_track_search_query(q_title, q_artist, q_album, meta.source.duration_ms)
+    cands, traces = search_metadata_multi(
+        registry,
+        runner,
+        query,
+        source_ids=source_ids,
+        cancel_event=cancel_event,
+    )
+    if not q_artist and meta.artists:
+        rank_query = SearchQuery(
+            title=q_title,
+            artist=meta.artists[0],
+            artists=list(meta.artists),
+            album=q_album,
+            duration_ms=meta.source.duration_ms,
+            keyword=q_title,
+        )
+        for c in cands:
+            c.score = score_candidate(rank_query, c.title, c.artists, c.album, c.duration_ms)
+        cands.sort(key=lambda c: c.score, reverse=True)
+    return cands, traces
+
+
+def search_lyrics_for_track(
+    registry: SourceRegistry,
+    runner: SourceRunner,
+    meta: TrackMeta,
+    *,
+    title: str | None = None,
+    artist: str = "",
+    album: str = "",
+    source_ids: list[str] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> tuple[list[LyricsCandidate], list[SourceExecutionTrace]]:
+    """Search lyrics for a track and re-score locally with track artists when artist filter is omitted."""
+    q_title = (title if title is not None else meta.title).strip()
+    q_artist = artist.strip()
+    q_album = album.strip()
+    query = _build_track_search_query(q_title, q_artist, q_album, meta.source.duration_ms)
+    cands, traces = search_lyrics_multi(
+        registry,
+        runner,
+        query,
+        source_ids=source_ids,
+        cancel_event=cancel_event,
+    )
+    if not q_artist and meta.artists:
+        rank_query = SearchQuery(
+            title=q_title,
+            artist=meta.artists[0],
+            artists=list(meta.artists),
+            album=q_album,
+            duration_ms=meta.source.duration_ms,
+            keyword=q_title,
+        )
+        for c in cands:
+            c.score = score_candidate(rank_query, c.title, c.artists, c.album, c.duration_ms)
+        cands.sort(key=lambda c: (c.score, 1 if c.has_synced else 0), reverse=True)
+    return cands, traces
+
+
 def _payload_to_document(payload: LyricsPayload, fallback_origin: str) -> LyricsDocument:
     origin = payload.origin or fallback_origin
     if payload.format == "plain":
@@ -314,16 +407,6 @@ def fetch_lyrics_document(
     return _payload_to_document(payload, f"{candidate.source_id}:{candidate.id}"), trace
 
 
-def _is_valid_image_bytes(data: bytes) -> bool:
-    if len(data) < 12:
-        return False
-    return (
-        data.startswith(b"\xff\xd8\xff")  # JPEG
-        or data.startswith(b"\x89PNG\r\n\x1a\n")  # PNG
-        or (data.startswith(b"RIFF") and data[8:12] == b"WEBP")  # WEBP
-    )
-
-
 def download_cover_bytes(
     url: str,
     headers: dict[str, str] | None = None,
@@ -351,7 +434,7 @@ def download_cover_bytes(
                 if len(buf) > max_bytes:
                     raise ValueError(f"Cover image exceeds size limit ({max_bytes} bytes)")
     data = bytes(buf)
-    if not _is_valid_image_bytes(data):
+    if not is_valid_image_bytes(data):
         raise ValueError("Downloaded cover data is not a valid JPEG/PNG/WEBP image.")
     return data
 
@@ -462,6 +545,20 @@ def compute_metadata_diff(meta: TrackMeta, candidate: MetadataCandidate) -> list
         )
     )
     return diffs
+
+
+def select_metadata_diff_fields(
+    diffs: list[MetadataFieldDiff],
+    *,
+    fields: set[str] | None = None,
+    overwrite: bool = False,
+) -> set[str]:
+    """Select which diff fields to apply based on explicit field filter or overwrite policy."""
+    if fields is not None:
+        return {d.field for d in diffs if d.field in fields and d.has_candidate_value}
+    if overwrite:
+        return {d.field for d in diffs if d.has_candidate_value}
+    return {d.field for d in diffs if d.default_checked}
 
 
 def apply_metadata_fields(

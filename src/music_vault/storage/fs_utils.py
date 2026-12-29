@@ -65,3 +65,14 @@ def detect_image_ext(data: bytes) -> str:
     if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
         return ".webp"
     return ".jpg"
+
+
+def is_valid_image_bytes(data: bytes) -> bool:
+    """Return True if data starts with a JPEG, PNG, or WEBP magic header."""
+    if len(data) < 12:
+        return False
+    return (
+        data.startswith(b"\xff\xd8\xff")
+        or data.startswith(b"\x89PNG\r\n\x1a\n")
+        or (data.startswith(b"RIFF") and data[8:12] == b"WEBP")
+    )
