@@ -37,6 +37,8 @@ class TrackInspector(QWidget):
     track_saved = Signal(str)
     track_removed = Signal(str)
     export_single_requested = Signal(str, str)  # (track_id, profile_id)
+    scrape_metadata_requested = Signal(str)
+    scrape_lyrics_requested = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -96,6 +98,8 @@ class TrackInspector(QWidget):
         self.dirty_label = QLabel("● 未保存")
         self.dirty_label.setObjectName("dirtyBadge")
         self.dirty_label.setVisible(False)
+        self.scrape_btn = QPushButton("在线刮削")
+        self.scrape_btn.clicked.connect(self._on_scrape_metadata)
         self.revert_btn = QPushButton("还原")
         self.revert_btn.clicked.connect(self.revert)
         self.save_btn = QPushButton("保存修改")
@@ -103,6 +107,7 @@ class TrackInspector(QWidget):
         self.save_btn.clicked.connect(self.save)
         act_row.addWidget(self.dirty_label)
         act_row.addStretch(1)
+        act_row.addWidget(self.scrape_btn)
         act_row.addWidget(self.revert_btn)
         act_row.addWidget(self.save_btn)
         info_col.addLayout(act_row)
@@ -184,6 +189,7 @@ class TrackInspector(QWidget):
         sp = QSpinBox()
         sp.setRange(0, max_val)
         sp.setSpecialValueText("—")
+        sp.setMinimumWidth(58)
         return sp
 
     def _build_lyrics_tab(self) -> None:
@@ -196,6 +202,9 @@ class TrackInspector(QWidget):
         import_btn = QPushButton("导入 .lrc / 文本")
         import_btn.clicked.connect(self._on_import_lyrics_file)
         bar.addWidget(import_btn)
+        search_lyr_btn = QPushButton("在线搜索歌词")
+        search_lyr_btn.clicked.connect(self._on_scrape_lyrics)
+        bar.addWidget(search_lyr_btn)
         bar.addWidget(QLabel("译文语言:"))
         self.trans_lang_combo = QComboBox()
         self.trans_lang_combo.setEditable(True)
@@ -521,6 +530,14 @@ class TrackInspector(QWidget):
             self.lyrics_table.removeRow(row)
             self._refresh_lyrics_preview()
             self._mark_dirty()
+
+    def _on_scrape_metadata(self) -> None:
+        if self._meta is not None:
+            self.scrape_metadata_requested.emit(self._meta.track_id)
+
+    def _on_scrape_lyrics(self) -> None:
+        if self._meta is not None:
+            self.scrape_lyrics_requested.emit(self._meta.track_id)
 
     def _on_export_single(self) -> None:
         if self._meta is None:

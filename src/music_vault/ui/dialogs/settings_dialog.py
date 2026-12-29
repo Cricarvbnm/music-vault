@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ...storage.paths import AppSettings, get_default_workspace_dir
+from ...storage.paths import AppSettings, get_default_workspace_dir, save_app_settings
 from ...storage.workspace import Workspace
 
 
@@ -29,7 +29,7 @@ class SettingsDialog(QDialog):
         self.cfg = workspace.load_config()
         self.workspace_changed: Path | None = None
         self.setWindowTitle("设置")
-        self.resize(580, 260)
+        self.resize(600, 300)
 
         layout = QVBoxLayout(self)
         form = QFormLayout()
@@ -60,6 +60,10 @@ class SettingsDialog(QDialog):
         ff_row.addWidget(ff_btn)
         form.addRow("自定义 FFmpeg:", ff_row)
 
+        self.proxy_edit = QLineEdit(self.app_settings.proxy_url or "")
+        self.proxy_edit.setPlaceholderText("留空遵循系统代理，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:7890")
+        form.addRow("网络代理:", self.proxy_edit)
+
         layout.addLayout(form)
         layout.addStretch(1)
 
@@ -82,7 +86,10 @@ class SettingsDialog(QDialog):
         self.cfg.ffmpeg_path = self.ff_edit.text().strip() or None
         self.workspace.save_config(self.cfg)
 
+        self.app_settings.proxy_url = self.proxy_edit.text().strip()
         target_ws = Path(self.ws_edit.text().strip() or str(get_default_workspace_dir())).resolve()
         if target_ws != self.workspace.root:
             self.workspace_changed = target_ws
+        else:
+            save_app_settings(self.app_settings)
         self.accept()

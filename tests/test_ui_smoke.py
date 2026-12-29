@@ -9,9 +9,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
 
 from music_vault.audio.ffmpeg_tools import resolve_ffmpeg
+from music_vault.sources.registry import SourceRegistry
 from music_vault.storage.scanner import scan_source
+from music_vault.ui.dialogs.batch_scrape_dialog import BatchScrapeDialog
 from music_vault.ui.dialogs.export_dialog import ExportProfilesDialog
+from music_vault.ui.dialogs.scrape_dialog import ScrapeDialog
 from music_vault.ui.dialogs.settings_dialog import SettingsDialog
+from music_vault.ui.dialogs.source_manager_dialog import SourceManagerDialog
 from music_vault.ui.main_window import MainWindow
 
 
@@ -66,7 +70,20 @@ def test_ui_empty_scan_edit_and_dialogs(tmp_path: Path):
     exp_dlg.close()
 
     set_dlg = SettingsDialog(win.workspace, win.app_settings, parent=win)
+    set_dlg.proxy_edit.setText("http://127.0.0.1:7890")
     set_dlg.close()
+
+    # Phase 2 dialog smoke tests
+    reg = SourceRegistry(sources_dir=tmp_path / "sources", secrets_path=tmp_path / "secrets.json")
+    mgr_dlg = SourceManagerDialog(reg, win.app_settings, parent=win)
+    assert mgr_dlg.source_list.count() >= 3
+    mgr_dlg.close()
+
+    scrape_dlg = ScrapeDialog(win.workspace, reg, tid, win.app_settings, initial_tab="metadata", parent=win)
+    scrape_dlg.close()
+
+    batch_dlg = BatchScrapeDialog(win.workspace, reg, [tid], win.app_settings, parent=win)
+    batch_dlg.close()
 
     win.close()
     app.processEvents()

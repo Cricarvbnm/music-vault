@@ -1,0 +1,254 @@
+"""Safe batch scraping dialog that previews matches and ONLY fills empty fields."""
+
+from __future__ import annotations
+
+import threading
+from typing import Any
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QDialog,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QSpinBox,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ...sources.matcher import BatchTrackProposal, apply_batch_proposals, prepare_batch_proposals
+from ...sources.registry import SourceRegistry
+from ...sources.runner import SourceRunner
+from ...storage.paths import AppSettings
+from ...storage.workspace import Workspace
+from ..workers import WorkerThread
+
+
+class BatchScrapeDialog(QDialog):
+    batch_applied = Signal()
+
+    def __init__(
+        self,
+        workspace: Workspace,
+        registry: SourceRegistry,
+        track_ids: list[str],
+        app_settings: AppSettings,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.workspace = workspace
+        self.registry = registry
+        self.track_ids = list(track_ids)
+        self.app_settings = app_settings
+        self.runner = SourceRunner(proxy_url=app_settings.proxy_url)
+        self._cancel = threading.Event()
+        self._workers: list[WorkerThread] = []
+        self._proposals: list[BatchTrackProposal] = []
+
+        self.setWindowTitle(f"安全批量刮削（仅补齐空字段） - {len(track_ids)} 首曲目")
+        self.resize(900, 560)
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(10)
+
+        tip = QLabel("安全模式：仅补齐曲目中当前为空的字段、缺失封面与缺失歌词；已有值强制锁定不覆盖。")
+        tip.setObjectName("mutedText")
+        layout.addWidget(tip)
+
+        opts = QHBoxLayout()
+        self.chk_meta = QCheckBox("补齐元数据空字段")
+        self.chk_meta.setChecked(True)
+        self.chk_cover = QCheckBox("补齐缺失封面")
+        self.chk_cover.setChecked(True)
+        self.chk_lyrics = QCheckBox("补齐缺失歌词")
+        self.chk_lyrics.setChecked(True)
+        opts.addWidget(self.chk_meta)
+        opts.addWidget(self.chk_cover)
+        opts.addWidget(self.chk_lyrics)
+        opts.addStretch(1)
+        opts.addWidget(QLabel("置信度阈值:"))
+        self.conf_spin = QSpinBox()
+        self.conf_spin.setRange(0, 100)
+        self.conf_spin.setValue(65)
+        self.conf_spin.setSuffix("%")
+        opts.addWidget(self.conf_spin)
+        self.start_btn = QPushButton("开始匹配")
+        self.start_btn.setObjectName("primaryBtn")
+        self.start_btn.clicked.connect(self._on_start_match)
+        self.cancel_btn = QPushButton("取消匹配")
+        self.cancel_btn.setEnabled(False)
+        self.cancel_btn.clicked.connect(self._cancel.set)
+        opts.addWidget(self.start_btn)
+        opts.addWidget(self.cancel_btn)
+        layout.addLayout(opts)
+
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, max(1, len(self.track_ids)))
+        self.progress_bar.setValue(0)
+        self.status_lbl = QLabel("就绪")
+        self.status_lbl.setObjectName("mutedText")
+        layout.addWidget(self.progress_bar)
+        layout.addWidget(self.status_lbl)
+
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(["选择", "曲目", "匹配来源", "置信度", "拟补齐内容（仅空字段）"])
+        self.table.verticalHeader().setVisible(False)
+        hdr = self.table.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        layout.addWidget(self.table, 1)
+
+        bottom = QHBoxLayout()
+        bottom.addStretch(1)
+        self.apply_btn = QPushButton("应用已勾选变更")
+        self.apply_btn.setObjectName("primaryBtn")
+        self.apply_btn.setEnabled(False)
+        self.apply_btn.clicked.connect(self._on_apply)
+        close_btn = QPushButton("关闭")
+        close_btn.clicked.connect(self.close)
+        bottom.addWidget(self.apply_btn)
+        bottom.addWidget(close_btn)
+        layout.addLayout(bottom)
+
+    def _on_start_match(self) -> None:
+        self._cancel.clear()
+        self.start_btn.setEnabled(False)
+        self.cancel_btn.setEnabled(True)
+        self.apply_btn.setEnabled(False)
+        self.table.setRowCount(0)
+        self.progress_bar.setRange(0, max(1, len(self.track_ids)))
+        self.progress_bar.setValue(0)
+        self.status_lbl.setText("正在后台匹配...")
+
+        fill_meta = self.chk_meta.isChecked()
+        fill_cover = self.chk_cover.isChecked()
+        fill_lyrics = self.chk_lyrics.isChecked()
+        min_conf = self.conf_spin.value() / 100.0
+
+        def _work(prog: Any):
+            return prepare_batch_proposals(
+                self.workspace,
+                self.registry,
+                self.runner,
+                self.track_ids,
+                fill_metadata=fill_meta,
+                fill_cover=fill_cover,
+                fill_lyrics=fill_lyrics,
+                min_confidence=min_conf,
+                cancel_event=self._cancel,
+                progress_cb=prog,
+            )
+
+        w = WorkerThread(_work, pass_progress=True)
+        self._workers.append(w)
+
+        def _prog(cur: int, tot: int, msg: str) -> None:
+            self.progress_bar.setRange(0, max(1, tot))
+            self.progress_bar.setValue(cur)
+            self.status_lbl.setText(f"匹配中 ({cur}/{tot})：{msg}")
+
+        def _ok(proposals: list[BatchTrackProposal]) -> None:
+            if w in self._workers:
+                self._workers.remove(w)
+            self.start_btn.setEnabled(True)
+            self.cancel_btn.setEnabled(False)
+            self._proposals = proposals
+            self._populate_table(min_conf)
+            checked_cnt = sum(1 for p in proposals if p.checked)
+            self.status_lbl.setText(f"匹配完成：共 {len(proposals)} 首，默认勾选 {checked_cnt} 首")
+            self.apply_btn.setEnabled(bool(proposals))
+
+        def _err(msg: str) -> None:
+            if w in self._workers:
+                self._workers.remove(w)
+            self.start_btn.setEnabled(True)
+            self.cancel_btn.setEnabled(False)
+            self.status_lbl.setText("匹配出错")
+            QMessageBox.warning(self, "匹配失败", msg)
+
+        w.progress.connect(_prog)
+        w.finished_ok.connect(_ok)
+        w.failed.connect(_err)
+        w.start()
+
+    def _populate_table(self, min_conf: float) -> None:
+        self.table.setRowCount(len(self._proposals))
+        for idx, p in enumerate(self._proposals):
+            chk = QTableWidgetItem()
+            chk.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
+            chk.setCheckState(Qt.CheckState.Checked if p.checked else Qt.CheckState.Unchecked)
+            self.table.setItem(idx, 0, chk)
+            self.table.setItem(idx, 1, QTableWidgetItem(p.title))
+            src_txt = p.source_id or "—"
+            if p.lyrics_source_id and p.lyrics_source_id != p.source_id:
+                src_txt = f"{src_txt} / {p.lyrics_source_id}"
+            self.table.setItem(idx, 2, QTableWidgetItem(src_txt))
+            conf_item = QTableWidgetItem(f"{int(p.confidence * 100)}%")
+            if 0 < p.confidence < min_conf:
+                conf_item.setForeground(QColor("#fbbf24"))
+            self.table.setItem(idx, 3, conf_item)
+            self.table.setItem(idx, 4, QTableWidgetItem(p.summary_text()))
+
+    def _on_apply(self) -> None:
+        for idx, p in enumerate(self._proposals):
+            item = self.table.item(idx, 0)
+            p.checked = bool(item and item.checkState() == Qt.CheckState.Checked)
+        selected_cnt = sum(1 for p in self._proposals if p.checked)
+        if selected_cnt == 0:
+            QMessageBox.information(self, "提示", "没有勾选任何变更。")
+            return
+        self.apply_btn.setEnabled(False)
+        self.status_lbl.setText(f"正在应用 {selected_cnt} 首变更...")
+
+        def _work(prog: Any):
+            return apply_batch_proposals(
+                self.workspace,
+                self._proposals,
+                proxy_url=self.app_settings.proxy_url,
+                progress_cb=prog,
+            )
+
+        w = WorkerThread(_work, pass_progress=True)
+        self._workers.append(w)
+
+        def _ok(summary: dict[str, Any]) -> None:
+            if w in self._workers:
+                self._workers.remove(w)
+            self.batch_applied.emit()
+            self.status_lbl.setText(
+                f"完成：更新 {summary['updated']} 首，封面 {summary['covers']} 张，歌词 {summary['lyrics']} 首，错误 {len(summary['errors'])}"
+            )
+            QMessageBox.information(self, "批量补齐完成", self.status_lbl.text())
+            self.accept()
+
+        def _err(msg: str) -> None:
+            if w in self._workers:
+                self._workers.remove(w)
+            self.apply_btn.setEnabled(True)
+            QMessageBox.warning(self, "应用失败", msg)
+
+        w.finished_ok.connect(_ok)
+        w.failed.connect(_err)
+        w.start()
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self._cancel.set()
+        self.runner.close_all()
+        for w in list(self._workers):
+            w.wait(1000)
+        super().closeEvent(event)
+
+    def done(self, r: int) -> None:
+        self._cancel.set()
+        self.runner.close_all()
+        super().done(r)
