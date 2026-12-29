@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "id": "builtin.itunes",
+  "name": "iTunes Search",
+  "version": "1.0.0",
+  "author": "music-vault",
+  "homepage": "https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/",
+  "description": "Fast Apple iTunes Store metadata and high-resolution (1200px) album artwork lookup.",
+  "capabilities": ["metadata", "cover"],
+  "supportsDetail": false,
+  "command": ["{python}", "source.py"],
+  "persistent": true,
+  "timeoutSec": 20,
+  "rateLimitMs": 0,
+  "settings": [
+    {
+      "key": "country",
+      "label": "Store Country",
+      "type": "select",
+      "default": "US",
+      "options": ["US", "JP", "CN", "GB", "TW", "HK", "KR"],
+      "secret": false,
+      "description": "Preferred Apple storefront region for localization."
+    },
+    {
+      "key": "baseUrl",
+      "label": "API Base URL",
+      "type": "text",
+      "default": "https://itunes.apple.com",
+      "secret": false,
+      "description": "Override endpoint if using a proxy mirror."
+    }
+  ]
+}

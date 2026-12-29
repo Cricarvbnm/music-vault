@@ -1,0 +1,391 @@
+"""Offline tests for unified subprocess sources, registry, built-in sources, lyrics merge, and matcher."""
+
+from __future__ import annotations
+
+import json
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from music_vault.audio.lyrics import merge_lrc_translations
+from music_vault.domain.models import LyricLine, LyricsDocument, TrackMeta, TrackSourceRef
+from music_vault.sources.matcher import (
+    apply_batch_proposals,
+    apply_metadata_fields,
+    compute_metadata_diff,
+    fetch_lyrics_document,
+    fetch_metadata_detail,
+    prepare_batch_proposals,
+    search_lyrics_multi,
+    search_metadata_multi,
+)
+from music_vault.sources.models import SearchQuery
+from music_vault.sources.registry import SourceRegistry
+from music_vault.sources.runner import SourceRunner
+from music_vault.storage.workspace import Workspace
+
+# 1x1 valid PNG bytes
+_TINY_PNG = (
+    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+    b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0"
+    b"\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82"
+)
+
+
+def _make_source_dir(root: Path, manifest: dict, code: str) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "source.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    (root / "source.py").write_text(code, encoding="utf-8")
+    return root
+
+
+def _make_track(ws: Workspace, tid: str = "trk_001", title: str = "Unravel", artists: list[str] | None = None, album: str = "") -> TrackMeta:
+    meta = TrackMeta(
+        track_id=tid,
+        title=title,
+        artists=artists if artists is not None else ["TK"],
+        album=album,
+        source=TrackSourceRef(
+            source_id="src_demo",
+            rel_path=f"{tid}.mp3",
+            format="mp3",
+            size_bytes=1024,
+            fast_sha256="abc123",
+            duration_ms=238000,
+        ),
+    )
+    ws.save_track_meta(meta, update_cache=False)
+    return meta
+
+
+def test_merge_lrc_translations_tolerance_and_plain_fallback():
+    primary = "[00:10.000]Line One\n[00:15.200]Line Two\n"
+    zh = "[00:10.040]第一行\n[00:15.180]第二行\n"
+    en = "[00:10.000]First\n"
+    doc = merge_lrc_translations(primary, {"zh": zh, "en": en}, lang="ja", origin="test", tolerance_ms=50)
+    assert doc.lang == "ja"
+    assert doc.origin == "test"
+    assert len(doc.lines) == 2
+    assert doc.lines[0].translations == {"zh": "第一行", "en": "First"}
+    assert doc.lines[1].translations == {"zh": "第二行"}
+
+    # Plain fallback
+    plain_doc = merge_lrc_translations("A\nB", {"zh": "甲\n乙"}, lang="ja")
+    assert plain_doc.lines[0].translations["zh"] == "甲"
+    assert plain_doc.lines[1].translations["zh"] == "乙"
+
+    # No translations passthrough
+    single_doc = merge_lrc_translations(primary, {}, lang="ja", origin="single")
+    assert single_doc.lang == "ja"
+    assert len(single_doc.lines) == 2
+
+
+def test_runner_oneshot_persistent_stderr_proxy_timeout_and_errors(tmp_path: Path):
+    reg = SourceRegistry(sources_dir=tmp_path / "sources", secrets_path=tmp_path / "secrets.json")
+
+    oneshot_dir = _make_source_dir(
+        tmp_path / "ext_oneshot",
+        {
+            "id": "ext.oneshot",
+            "name": "OneShot",
+            "capabilities": ["metadata"],
+            "command": ["{python}", "source.py"],
+            "persistent": False,
+            "timeoutSec": 5,
+        },
+        """
+import json, os, sys
+req = json.loads(sys.stdin.readline())
+print("debug from stderr", file=sys.stderr, flush=True)
+if req["action"] == "bad_json":
+    print("NOT-JSON", flush=True)
+elif req["action"] == "err":
+    print(json.dumps({"id": req["id"], "ok": False, "error": {"code": "BOOM", "message": "failed"}}), flush=True)
+else:
+    print(json.dumps({"id": req["id"], "ok": True, "result": {"pid": os.getpid(), "proxy": req["context"]["proxyUrl"], "env_proxy": os.environ.get("HTTP_PROXY", "")}}), flush=True)
+""",
+    )
+
+    persist_dir = _make_source_dir(
+        tmp_path / "ext_persist",
+        {
+            "id": "ext.persist",
+            "name": "Persistent",
+            "capabilities": ["metadata"],
+            "command": ["{python}", "source.py"],
+            "persistent": True,
+            "timeoutSec": 5,
+        },
+        """
+import json, os, sys, time
+for line in sys.stdin:
+    req = json.loads(line)
+    if req["action"] == "sleep":
+        time.sleep(5)
+    print(f"call:{req['action']}", file=sys.stderr, flush=True)
+    print(json.dumps({"id": req["id"], "ok": True, "result": {"pid": os.getpid()}}), flush=True)
+""",
+    )
+
+    s_one = reg.import_source_dir(oneshot_dir, link_only=True)
+    s_per = reg.import_source_dir(persist_dir, link_only=False)
+
+    with SourceRunner(proxy_url="http://127.0.0.1:7890") as runner:
+        t1 = runner.invoke(s_one, "ping", {})
+        assert t1.ok
+        assert t1.result["proxy"] == "http://127.0.0.1:7890"
+        assert t1.result["env_proxy"] == "http://127.0.0.1:7890"
+        assert "debug from stderr" in t1.stderr_logs
+
+        t_bad = runner.invoke(s_one, "bad_json", {})
+        assert not t_bad.ok
+        assert t_bad.error_code == "INVALID_JSON"
+
+        t_err = runner.invoke(s_one, "err", {})
+        assert not t_err.ok
+        assert t_err.error_code == "BOOM"
+        assert t_err.error_message == "failed"
+
+        # Persistent process reuses same PID
+        p1 = runner.invoke(s_per, "ping1", {})
+        p2 = runner.invoke(s_per, "ping2", {})
+        assert p1.ok and p2.ok
+        assert p1.result["pid"] == p2.result["pid"]
+        assert "call:ping1" in p1.stderr_logs
+        assert "call:ping2" in p2.stderr_logs
+
+        # Hard timeout kills hanging subprocess promptly
+        start = time.monotonic()
+        t_to = runner.invoke(s_per, "sleep", {}, timeout_sec=0.4)
+        elapsed = time.monotonic() - start
+        assert not t_to.ok
+        assert t_to.error_code == "TIMEOUT"
+        assert elapsed < 2.0
+
+
+def test_registry_builtins_secrets_priority_and_delete_guard(tmp_path: Path):
+    sources_dir = tmp_path / "sources"
+    secrets_path = tmp_path / "secrets.json"
+    reg = SourceRegistry(sources_dir=sources_dir, secrets_path=secrets_path)
+
+    builtin_ids = {s.manifest.id for s in reg.list_sources()}
+    assert {"builtin.musicbrainz", "builtin.itunes", "builtin.lrclib"}.issubset(builtin_ids)
+
+    ext_dir = _make_source_dir(
+        tmp_path / "ext_secret",
+        {
+            "id": "ext.secret",
+            "name": "Secret Source",
+            "capabilities": ["lyrics"],
+            "command": ["{python}", "source.py"],
+            "settings": [
+                {"key": "baseUrl", "label": "URL", "type": "text", "default": "https://example.com"},
+                {"key": "token", "label": "Token", "type": "password", "default": "", "secret": True},
+            ],
+        },
+        "import sys; sys.stdin.readline()",
+    )
+    reg.import_source_dir(ext_dir, link_only=True)
+    reg.save_source_settings("ext.secret", {"baseUrl": "https://mirror.local", "token": "super-secret-xyz"})
+
+    # Secret must ONLY live in secrets.json, NEVER in state.json
+    state_text = (sources_dir / "state.json").read_text(encoding="utf-8")
+    secrets_text = secrets_path.read_text(encoding="utf-8")
+    assert "mirror.local" in state_text
+    assert "super-secret-xyz" not in state_text
+    assert "super-secret-xyz" in secrets_text
+
+    eff = reg.get_effective_settings("ext.secret")
+    assert eff == {"baseUrl": "https://mirror.local", "token": "super-secret-xyz"}
+
+    # Priority reorder
+    before = [s.manifest.id for s in reg.list_sources()]
+    reg.move_priority("ext.secret", -1)
+    after = [s.manifest.id for s in reg.list_sources()]
+    assert after.index("ext.secret") == before.index("ext.secret") - 1
+
+    # Built-in deletion guard
+    try:
+        reg.remove_source("builtin.lrclib")
+        assert False, "Expected ValueError for deleting built-in source"
+    except ValueError:
+        pass
+
+
+class _MockAPIHandler(BaseHTTPRequestHandler):
+    def log_message(self, format: str, *args) -> None:  # noqa: A002
+        return
+
+    def do_GET(self) -> None:  # noqa: N802
+        parsed = urlparse(self.path)
+        qs = parse_qs(parsed.query)
+        if parsed.path == "/ws/2/recording":
+            body = json.dumps(
+                {
+                    "recordings": [
+                        {
+                            "id": "mb-rec-1",
+                            "title": "Unravel",
+                            "length": 238000,
+                            "artist-credit": [{"name": "TK from Ling tosite sigure"}],
+                            "first-release-date": "2014-07-23",
+                            "releases": [
+                                {"id": "mb-rel-1", "title": "Fantastic Magic", "status": "Official", "date": "2014-08-27", "country": "JP"}
+                            ],
+                        }
+                    ]
+                }
+            ).encode("utf-8")
+            self._send(200, "application/json", body)
+        elif parsed.path == "/ws/2/recording/mb-rec-1":
+            body = json.dumps(
+                {
+                    "id": "mb-rec-1",
+                    "title": "Unravel",
+                    "length": 238000,
+                    "artist-credit": [{"name": "TK from Ling tosite sigure"}],
+                    "genres": [{"name": "J-Rock"}],
+                    "relations": [{"type": "composer", "artist": {"name": "Toru Kitajima"}}],
+                    "releases": [
+                        {
+                            "id": "mb-rel-1",
+                            "title": "Fantastic Magic",
+                            "date": "2014-08-27",
+                            "media": [{"position": 1, "track-count": 11, "tracks": [{"number": "1"}]}],
+                        }
+                    ],
+                }
+            ).encode("utf-8")
+            self._send(200, "application/json", body)
+        elif parsed.path == "/caa/release/mb-rel-1/front-500":
+            self._send(200, "image/png", _TINY_PNG)
+        elif parsed.path == "/img/1200x1200bb.jpg":
+            self._send(200, "image/png", _TINY_PNG)
+        elif parsed.path == "/itunes/search":
+            assert qs.get("country") == ["JP"]
+            port = self.server.server_address[1]
+            body = json.dumps(
+                {
+                    "results": [
+                        {
+                            "trackId": 999,
+                            "trackName": "Unravel",
+                            "artistName": "TK",
+                            "collectionName": "Fantastic Magic",
+                            "trackNumber": 1,
+                            "trackCount": 11,
+                            "discNumber": 1,
+                            "discCount": 1,
+                            "releaseDate": "2014-08-27T00:00:00Z",
+                            "primaryGenreName": "Rock",
+                            "trackTimeMillis": 238000,
+                            "artworkUrl100": f"http://127.0.0.1:{port}/img/100x100bb.jpg",
+                        }
+                    ]
+                }
+            ).encode("utf-8")
+            self._send(200, "application/json", body)
+        elif parsed.path == "/api/search":
+            body = json.dumps(
+                [
+                    {
+                        "id": 42,
+                        "trackName": "Unravel",
+                        "artistName": "TK",
+                        "albumName": "Fantastic Magic",
+                        "duration": 238.0,
+                        "syncedLyrics": "[00:01.00]Oshiete\n[00:04.00]Kono sekai",
+                        "plainLyrics": "Oshiete\nKono sekai",
+                    }
+                ]
+            ).encode("utf-8")
+            self._send(200, "application/json", body)
+        else:
+            self._send(404, "text/plain", b"not found")
+
+    def _send(self, code: int, content_type: str, data: bytes) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+def test_builtin_sources_end_to_end_and_safe_fill_empty_batch(tmp_path: Path):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _MockAPIHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{port}"
+        reg = SourceRegistry(sources_dir=tmp_path / "sources", secrets_path=tmp_path / "secrets.json")
+        reg.save_source_settings("builtin.musicbrainz", {"baseUrl": f"{base}/ws/2", "coverArtBaseUrl": f"{base}/caa"})
+        reg.save_source_settings("builtin.itunes", {"country": "JP", "baseUrl": f"{base}/itunes"})
+        reg.save_source_settings("builtin.lrclib", {"baseUrl": base})
+
+        ws = Workspace(tmp_path / "ws")
+        # Track already has a custom album -> must NEVER be overwritten in batch fill-empty mode
+        meta = _make_track(ws, "trk_1", title="Unravel", artists=["TK"], album="My Custom Album")
+
+        with SourceRunner() as runner:
+            q = SearchQuery(title="Unravel", artist="TK", artists=["TK"], duration_ms=238000, keyword="Unravel TK")
+
+            # MusicBrainz + iTunes metadata
+            mcands, mtraces = search_metadata_multi(reg, runner, q)
+            assert all(t.ok for t in mtraces)
+            mb = [c for c in mcands if c.source_id == "builtin.musicbrainz"][0]
+            it = [c for c in mcands if c.source_id == "builtin.itunes"][0]
+            assert it.cover_url and "1200x1200bb" in it.cover_url
+
+            mb_det, dt = fetch_metadata_detail(reg, runner, mb)
+            assert dt is not None and dt.ok
+            assert mb_det.composers == ["Toru Kitajima"]
+            assert mb_det.track_number == 1 and mb_det.track_total == 11
+            assert mb_det.cover_url == f"{base}/caa/release/mb-rel-1/front-500"
+
+            # Diff must NOT pre-check non-empty album/title/artists
+            diffs = {d.field: d for d in compute_metadata_diff(meta, mb_det)}
+            assert diffs["album"].default_checked is False
+            assert diffs["title"].default_checked is False
+            assert diffs["year"].default_checked is True
+            assert diffs["composers"].default_checked is True
+
+            # Lyrics via LRCLIB
+            lcands, ltraces = search_lyrics_multi(reg, runner, q)
+            assert all(t.ok for t in ltraces)
+            assert lcands[0].has_synced is True
+            doc, lt = fetch_lyrics_document(reg, runner, lcands[0])
+            assert lt.ok and len(doc.lines) == 2
+
+            # Safe batch proposal & apply (fill-empty only)
+            proposals = prepare_batch_proposals(ws, reg, runner, ["trk_1"], min_confidence=0.5)
+            assert len(proposals) == 1
+            p = proposals[0]
+            assert p.checked is True
+            assert "album" not in p.meta_fields_to_fill
+            assert p.fill_cover is True
+            assert p.lyrics_doc is not None
+
+            summary = apply_batch_proposals(ws, proposals)
+            assert summary["updated"] == 1
+            assert summary["lyrics"] == 1
+            assert summary["covers"] == 1
+
+            reloaded = ws.load_track_meta("trk_1")
+            assert reloaded.album == "My Custom Album"  # Preserved!
+            assert reloaded.year == "2014"
+            assert reloaded.cover_hash is not None
+            assert len(ws.load_lyrics("trk_1").lines) == 2
+            assert reloaded.external_ids
+
+            # apply_metadata_fields updates only selected fields
+            apply_metadata_fields(ws, reloaded, it, {"genres"})
+            reloaded2 = ws.load_track_meta("trk_1")
+            assert reloaded2.album == "My Custom Album"
+            assert reloaded2.genres == ["Rock"]
+    finally:
+        server.shutdown()
+        server.server_close()

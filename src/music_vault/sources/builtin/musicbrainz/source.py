@@ -1,0 +1,255 @@
+"""Built-in MusicBrainz + Cover Art Archive source (standalone JSON Lines protocol)."""
+
+from __future__ import annotations
+
+import json
+import sys
+from typing import Any
+
+import httpx
+
+
+def _escape_lucene(value: str) -> str:
+    specials = r'+-&|!(){}[]^"~*?:\/'
+    out = []
+    for ch in value:
+        if ch in specials:
+            out.append("\\" + ch)
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _join_artist_credit(credits: list[dict[str, Any]] | None) -> list[str]:
+    if not credits:
+        return []
+    names: list[str] = []
+    for item in credits:
+        artist = item.get("artist") or {}
+        name = (item.get("name") or artist.get("name") or "").strip()
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
+def _extract_year(date_str: str | None) -> str:
+    if not date_str:
+        return ""
+    s = str(date_str).strip()
+    return s[:4] if len(s) >= 4 and s[:4].isdigit() else ""
+
+
+def _pick_best_release(releases: list[dict[str, Any]] | None) -> dict[str, Any] | None:
+    if not releases:
+        return None
+    for rel in releases:
+        if str(rel.get("status") or "").lower() == "official":
+            return rel
+    return releases[0]
+
+
+def _make_client(context: dict[str, Any]) -> httpx.Client:
+    ua = context.get("userAgent") or "music-vault/0.3.0 (https://github.com/music-vault)"
+    proxy = (context.get("proxyUrl") or "").strip() or None
+    return httpx.Client(
+        headers={"User-Agent": ua, "Accept": "application/json"},
+        proxy=proxy,
+        timeout=20.0,
+        follow_redirects=True,
+    )
+
+
+def _search_metadata(payload: dict[str, Any], settings: dict[str, Any], context: dict[str, Any]) -> list[dict[str, Any]]:
+    base = (settings.get("baseUrl") or "https://musicbrainz.org/ws/2").rstrip("/")
+    caa_base = (settings.get("coverArtBaseUrl") or "https://coverartarchive.org").rstrip("/")
+
+    title = (payload.get("title") or "").strip()
+    artist = (payload.get("artist") or "").strip()
+    album = (payload.get("album") or "").strip()
+    keyword = (payload.get("keyword") or "").strip()
+
+    clauses: list[str] = []
+    if title:
+        clauses.append(f'recording:"{_escape_lucene(title)}"')
+    if artist:
+        clauses.append(f'artist:"{_escape_lucene(artist)}"')
+    if album:
+        clauses.append(f'release:"{_escape_lucene(album)}"')
+    query_str = " AND ".join(clauses) if clauses else keyword
+    if not query_str:
+        return []
+
+    with _make_client(context) as client:
+        resp = client.get(f"{base}/recording", params={"query": query_str, "fmt": "json", "limit": 12})
+        resp.raise_for_status()
+        data = resp.json()
+
+    results: list[dict[str, Any]] = []
+    for rec in data.get("recordings") or []:
+        rec_id = str(rec.get("id") or "")
+        if not rec_id:
+            continue
+        releases = rec.get("releases") or []
+        best_rel = _pick_best_release(releases)
+        rel_id = str(best_rel.get("id") or "") if best_rel else ""
+        rel_title = str(best_rel.get("title") or "") if best_rel else ""
+        rel_date = str(best_rel.get("date") or "") if best_rel else ""
+        rel_country = str(best_rel.get("country") or "") if best_rel else ""
+        summary_parts = [p for p in (rel_country, rel_date) if p]
+        cover_url = f"{caa_base}/release/{rel_id}/front-500" if rel_id else None
+
+        results.append(
+            {
+                "id": rec_id,
+                "title": rec.get("title") or "",
+                "artists": _join_artist_credit(rec.get("artist-credit")),
+                "album": rel_title,
+                "year": _extract_year(rel_date or rec.get("first-release-date")),
+                "durationMs": rec.get("length"),
+                "coverUrl": cover_url,
+                "summary": " · ".join(summary_parts),
+                "extra": {"releaseId": rel_id} if rel_id else {},
+            }
+        )
+    return results
+
+
+def _get_metadata_detail(payload: dict[str, Any], settings: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
+    base = (settings.get("baseUrl") or "https://musicbrainz.org/ws/2").rstrip("/")
+    caa_base = (settings.get("coverArtBaseUrl") or "https://coverartarchive.org").rstrip("/")
+
+    rec_id = str(payload.get("id") or "").strip()
+    if not rec_id:
+        raise ValueError("Missing recording id in getMetadataDetail payload")
+
+    extra = payload.get("extra") or {}
+    preferred_release_id = str(extra.get("releaseId") or "")
+
+    with _make_client(context) as client:
+        resp = client.get(
+            f"{base}/recording/{rec_id}",
+            params={"inc": "artists+releases+work-rels+artist-rels+genres+tags", "fmt": "json"},
+        )
+        resp.raise_for_status()
+        rec = resp.json()
+
+    composers: list[str] = []
+    for rel in rec.get("relations") or []:
+        rtype = str(rel.get("type") or "").lower()
+        if rtype in ("composer", "lyricist") and rel.get("artist"):
+            name = str(rel["artist"].get("name") or "").strip()
+            if name and rtype == "composer" and name not in composers:
+                composers.append(name)
+        work = rel.get("work") or {}
+        for wrel in work.get("relations") or []:
+            if str(wrel.get("type") or "").lower() == "composer" and wrel.get("artist"):
+                name = str(wrel["artist"].get("name") or "").strip()
+                if name and name not in composers:
+                    composers.append(name)
+
+    genres: list[str] = []
+    for g in rec.get("genres") or []:
+        name = str(g.get("name") or "").strip()
+        if name and name not in genres:
+            genres.append(name)
+    if not genres:
+        for t in rec.get("tags") or []:
+            name = str(t.get("name") or "").strip()
+            if name and name not in genres:
+                genres.append(name)
+            if len(genres) >= 5:
+                break
+
+    releases = rec.get("releases") or []
+    chosen_rel = None
+    if preferred_release_id:
+        for r in releases:
+            if str(r.get("id") or "") == preferred_release_id:
+                chosen_rel = r
+                break
+    if chosen_rel is None:
+        chosen_rel = _pick_best_release(releases)
+
+    rel_id = str(chosen_rel.get("id") or "") if chosen_rel else preferred_release_id
+    track_number = None
+    track_total = None
+    disc_number = None
+    disc_total = None
+    if chosen_rel:
+        media = chosen_rel.get("media") or []
+        if media:
+            disc_total = len(media)
+            m0 = media[0]
+            disc_number = m0.get("position")
+            track_total = m0.get("track-count")
+            tracks = m0.get("tracks") or []
+            if tracks:
+                num_str = str(tracks[0].get("number") or "").strip()
+                if num_str.isdigit():
+                    track_number = int(num_str)
+
+    cover_url = f"{caa_base}/release/{rel_id}/front-500" if rel_id else payload.get("coverUrl")
+    out: dict[str, Any] = {
+        "id": rec_id,
+        "title": rec.get("title") or payload.get("title") or "",
+        "artists": _join_artist_credit(rec.get("artist-credit")) or list(payload.get("artists") or []),
+        "composers": composers,
+        "album": (chosen_rel.get("title") if chosen_rel else "") or payload.get("album") or "",
+        "year": _extract_year((chosen_rel.get("date") if chosen_rel else "") or rec.get("first-release-date")),
+        "genres": genres[:6],
+        "durationMs": rec.get("length") or payload.get("durationMs"),
+        "coverUrl": cover_url,
+        "extra": {"releaseId": rel_id} if rel_id else dict(extra),
+    }
+    if track_number is not None:
+        out["trackNumber"] = track_number
+    if track_total is not None:
+        out["trackTotal"] = track_total
+    if disc_number is not None:
+        out["discNumber"] = disc_number
+    if disc_total is not None:
+        out["discTotal"] = disc_total
+    return out
+
+
+def handle_request(req: dict[str, Any]) -> dict[str, Any]:
+    req_id = req.get("id", "")
+    action = req.get("action", "")
+    payload = req.get("payload") or {}
+    settings = req.get("settings") or {}
+    context = req.get("context") or {}
+
+    try:
+        if action == "searchMetadata":
+            result = _search_metadata(payload, settings, context)
+        elif action == "getMetadataDetail":
+            result = _get_metadata_detail(payload, settings, context)
+        else:
+            return {"id": req_id, "ok": False, "error": {"code": "UNSUPPORTED_ACTION", "message": f"Unsupported action: {action}"}}
+        return {"id": req_id, "ok": True, "result": result}
+    except httpx.HTTPStatusError as exc:
+        return {
+            "id": req_id,
+            "ok": False,
+            "error": {"code": f"HTTP_{exc.response.status_code}", "message": str(exc)},
+        }
+    except Exception as exc:
+        return {"id": req_id, "ok": False, "error": {"code": "ERROR", "message": str(exc)}}
+
+
+def main() -> None:
+    for line in sys.stdin:
+        raw = line.strip()
+        if not raw:
+            continue
+        try:
+            req = json.loads(raw)
+        except Exception as exc:
+            print(json.dumps({"id": "", "ok": False, "error": {"code": "BAD_JSON", "message": str(exc)}}), flush=True)
+            continue
+        resp = handle_request(req)
+        print(json.dumps(resp, ensure_ascii=False), flush=True)
+
+
+if __name__ == "__main__":
+    main()

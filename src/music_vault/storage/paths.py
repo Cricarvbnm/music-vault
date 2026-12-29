@@ -25,6 +25,11 @@ def get_default_workspace_dir() -> Path:
     return Path.home() / ".local" / "share" / "music-vault" / "workspace"
 
 
+def get_sources_dir() -> Path:
+    """Return default OS user-data directory for installed external sources and registry state."""
+    return get_default_workspace_dir().parent / "sources"
+
+
 def get_local_cache_dir() -> Path:
     """Return local (non-network) cache directory for SQLite index and app state."""
     if os.name == "nt":
@@ -42,6 +47,7 @@ def get_local_cache_dir() -> Path:
 
 class AppSettings(BaseModel):
     workspace_dir: str | None = None
+    proxy_url: str = ""
 
     def effective_workspace_dir(self) -> Path:
         if self.workspace_dir and self.workspace_dir.strip():

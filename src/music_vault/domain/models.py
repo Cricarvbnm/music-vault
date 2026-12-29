@@ -65,6 +65,7 @@ class TrackMeta(BaseModel):
     cover_hash: str | None = None
     source: TrackSourceRef
     loudness: LoudnessInfo | None = None
+    external_ids: dict[str, str] = Field(default_factory=dict)
     updated_at: str = Field(default_factory=utc_now_iso)
 
 

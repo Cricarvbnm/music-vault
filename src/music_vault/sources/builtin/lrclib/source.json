@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "builtin.lrclib",
+  "name": "LRCLIB",
+  "version": "1.0.0",
+  "author": "music-vault",
+  "homepage": "https://lrclib.net",
+  "description": "Open and free synchronized lyrics database (no API key required).",
+  "capabilities": ["lyrics"],
+  "supportsDetail": false,
+  "command": ["{python}", "source.py"],
+  "persistent": true,
+  "timeoutSec": 20,
+  "rateLimitMs": 0,
+  "settings": [
+    {
+      "key": "baseUrl",
+      "label": "API Base URL",
+      "type": "text",
+      "default": "https://lrclib.net",
+      "secret": false,
+      "description": "Override for a self-hosted LRCLIB instance."
+    }
+  ]
+}

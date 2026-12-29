@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "builtin.musicbrainz",
+  "name": "MusicBrainz",
+  "version": "1.0.0",
+  "author": "music-vault",
+  "homepage": "https://musicbrainz.org",
+  "description": "Open music encyclopedia with authoritative metadata, composers, and Cover Art Archive artwork.",
+  "capabilities": ["metadata", "cover"],
+  "supportsDetail": true,
+  "command": ["{python}", "source.py"],
+  "persistent": true,
+  "timeoutSec": 25,
+  "rateLimitMs": 1100,
+  "settings": [
+    {
+      "key": "baseUrl",
+      "label": "API Base URL",
+      "type": "text",
+      "default": "https://musicbrainz.org/ws/2",
+      "secret": false,
+      "description": "Override for a self-hosted MusicBrainz mirror."
+    },
+    {
+      "key": "coverArtBaseUrl",
+      "label": "Cover Art Archive URL",
+      "type": "text",
+      "default": "https://coverartarchive.org",
+      "secret": false,
+      "description": "Override for a Cover Art Archive mirror."
+    }
+  ]
+}

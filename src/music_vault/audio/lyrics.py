@@ -125,3 +125,50 @@ def compile_lrc(
             out.append(f"{ts}{main}")
             out.append(f"{ts}{trans}")
     return "\n".join(out)
+
+
+def merge_lrc_translations(
+    primary_lrc: str,
+    translations_lrc: dict[str, str],
+    lang: str = "",
+    origin: str = "",
+    tolerance_ms: int = 50,
+) -> LyricsDocument:
+    """Merge a primary LRC string with separate per-language translation LRCs by timestamp tolerance."""
+    active_translations = {k.strip(): v for k, v in (translations_lrc or {}).items() if k.strip() and v and v.strip()}
+    if not active_translations:
+        doc = parse_lrc(primary_lrc, origin=origin)
+        doc.lang = lang
+        return doc
+
+    primary_entries = parse_lrc_entries(primary_lrc)
+    if not primary_entries:
+        plain_lines = [ln.strip() for ln in primary_lrc.splitlines() if ln.strip()]
+        lines = [LyricLine(start_ms=0, text=ln) for ln in plain_lines]
+        for t_lang, t_text in active_translations.items():
+            t_plain = [ln.strip() for ln in t_text.splitlines() if ln.strip()]
+            if len(t_plain) == len(lines):
+                for line, t_val in zip(lines, t_plain):
+                    line.translations[t_lang] = t_val
+        return LyricsDocument(lang=lang, origin=origin, lines=lines)
+
+    lines = [LyricLine(start_ms=ts, text=txt) for ts, txt in primary_entries]
+    for t_lang, t_text in active_translations.items():
+        t_entries = parse_lrc_entries(t_text)
+        if not t_entries:
+            continue
+        used_indices: set[int] = set()
+        for t_ts, t_content in t_entries:
+            best_idx: int | None = None
+            best_diff = tolerance_ms + 1
+            for idx, line in enumerate(lines):
+                if idx in used_indices:
+                    continue
+                diff = abs(line.start_ms - t_ts)
+                if diff <= tolerance_ms and diff < best_diff:
+                    best_diff = diff
+                    best_idx = idx
+            if best_idx is not None:
+                lines[best_idx].translations[t_lang] = t_content
+                used_indices.add(best_idx)
+    return LyricsDocument(lang=lang, origin=origin, lines=lines)

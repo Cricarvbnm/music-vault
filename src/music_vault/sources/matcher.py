@@ -1,0 +1,666 @@
+"""Multi-source query orchestration, scoring, diff computation, and safe fill-empty merging."""
+
+from __future__ import annotations
+
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
+from difflib import SequenceMatcher
+from typing import Any, Callable
+from urllib.parse import urlparse
+
+import httpx
+
+from ..audio.lyrics import merge_lrc_translations, parse_lrc
+from ..domain.models import LyricLine, LyricsDocument, TrackMeta
+from ..storage.workspace import Workspace
+from .models import (
+    LyricsCandidate,
+    LyricsPayload,
+    MetadataCandidate,
+    SearchQuery,
+    SourceExecutionTrace,
+)
+from .registry import SourceRegistry
+from .runner import APP_USER_AGENT, SourceRunner
+
+
+def _norm_text(s: str) -> str:
+    return " ".join((s or "").lower().strip().split())
+
+
+def build_query_from_meta(meta: TrackMeta) -> SearchQuery:
+    artist = meta.artists[0] if meta.artists else ""
+    parts = [meta.title]
+    if artist:
+        parts.append(artist)
+    return SearchQuery(
+        title=meta.title,
+        artist=artist,
+        artists=list(meta.artists),
+        album=meta.album,
+        duration_ms=meta.source.duration_ms,
+        keyword=" ".join(p for p in parts if p).strip(),
+    )
+
+
+def score_candidate(
+    query: SearchQuery,
+    title: str,
+    artists: list[str],
+    album: str = "",
+    duration_ms: int | None = None,
+) -> float:
+    """Compute match confidence in [0.0, 1.0] based on title, artist, and duration."""
+    q_title = _norm_text(query.title or query.keyword)
+    c_title = _norm_text(title)
+    title_sim = SequenceMatcher(None, q_title, c_title).ratio() if (q_title and c_title) else 0.0
+
+    q_artists = [_norm_text(a) for a in (query.artists or ([query.artist] if query.artist else [])) if _norm_text(a)]
+    c_artists = [_norm_text(a) for a in artists if _norm_text(a)]
+
+    if q_artists and c_artists:
+        artist_sim = max(
+            SequenceMatcher(None, qa, ca).ratio()
+            for qa in q_artists
+            for ca in c_artists
+        )
+        w_title, w_artist, w_dur = 0.55, 0.30, 0.15
+    elif q_artists and not c_artists:
+        artist_sim = 0.0
+        w_title, w_artist, w_dur = 0.55, 0.30, 0.15
+    else:
+        artist_sim = 0.0
+        w_title, w_artist, w_dur = 0.80, 0.0, 0.20
+
+    if query.duration_ms and duration_ms:
+        diff_s = abs(query.duration_ms - duration_ms) / 1000.0
+        if diff_s <= 3.0:
+            dur_sim = 1.0
+        elif diff_s >= 30.0:
+            dur_sim = 0.0
+        else:
+            dur_sim = 1.0 - (diff_s - 3.0) / 27.0
+    else:
+        dur_sim = 0.5
+
+    total = w_title * title_sim + w_artist * artist_sim + w_dur * dur_sim
+    return round(max(0.0, min(1.0, total)), 4)
+
+
+def search_metadata_multi(
+    registry: SourceRegistry,
+    runner: SourceRunner,
+    query: SearchQuery,
+    source_ids: list[str] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> tuple[list[MetadataCandidate], list[SourceExecutionTrace]]:
+    sources = registry.list_sources(capability="metadata", enabled_only=(source_ids is None))
+    if source_ids is not None:
+        wanted = set(source_ids)
+        sources = [s for s in sources if s.manifest.id in wanted]
+
+    candidates: list[MetadataCandidate] = []
+    traces: list[SourceExecutionTrace] = []
+    if not sources:
+        return candidates, traces
+
+    def _run_one(src):
+        settings = registry.get_effective_settings(src.manifest.id)
+        trace = runner.invoke(
+            src,
+            "searchMetadata",
+            query.to_protocol_dict(),
+            settings=settings,
+            cancel_event=cancel_event,
+        )
+        return src.manifest.id, trace
+
+    with ThreadPoolExecutor(max_workers=min(4, len(sources))) as pool:
+        futs = [pool.submit(_run_one, s) for s in sources]
+        for fut in as_completed(futs):
+            sid, trace = fut.result()
+            traces.append(trace)
+            if not trace.ok or not isinstance(trace.result, list):
+                continue
+            for item in trace.result:
+                if not isinstance(item, dict):
+                    continue
+                try:
+                    cand = MetadataCandidate.model_validate(item)
+                except Exception:
+                    continue
+                cand.source_id = sid
+                cand.score = score_candidate(query, cand.title, cand.artists, cand.album, cand.duration_ms)
+                candidates.append(cand)
+
+    candidates.sort(key=lambda c: c.score, reverse=True)
+    return candidates, traces
+
+
+def fetch_metadata_detail(
+    registry: SourceRegistry,
+    runner: SourceRunner,
+    candidate: MetadataCandidate,
+    cancel_event: threading.Event | None = None,
+) -> tuple[MetadataCandidate, SourceExecutionTrace | None]:
+    src = registry.get_source(candidate.source_id)
+    if src is None or not src.manifest.supports_detail:
+        return candidate, None
+    settings = registry.get_effective_settings(src.manifest.id)
+    trace = runner.invoke(
+        src,
+        "getMetadataDetail",
+        candidate.model_dump(by_alias=True),
+        settings=settings,
+        cancel_event=cancel_event,
+    )
+    if not trace.ok or not isinstance(trace.result, dict):
+        return candidate, trace
+    try:
+        detail = MetadataCandidate.model_validate(trace.result)
+    except Exception:
+        return candidate, trace
+
+    merged = candidate.model_copy(deep=True)
+    for field_name in (
+        "title",
+        "artists",
+        "composers",
+        "album",
+        "album_artists",
+        "track_number",
+        "track_total",
+        "disc_number",
+        "disc_total",
+        "year",
+        "genres",
+        "duration_ms",
+        "cover_url",
+        "cover_headers",
+        "comment",
+        "summary",
+    ):
+        val = getattr(detail, field_name)
+        if val not in (None, "", [], {}):
+            setattr(merged, field_name, val)
+    if detail.extra:
+        merged.extra.update(detail.extra)
+    merged.source_id = candidate.source_id
+    merged.score = candidate.score
+    return merged, trace
+
+
+def search_lyrics_multi(
+    registry: SourceRegistry,
+    runner: SourceRunner,
+    query: SearchQuery,
+    source_ids: list[str] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> tuple[list[LyricsCandidate], list[SourceExecutionTrace]]:
+    sources = registry.list_sources(capability="lyrics", enabled_only=(source_ids is None))
+    if source_ids is not None:
+        wanted = set(source_ids)
+        sources = [s for s in sources if s.manifest.id in wanted]
+
+    candidates: list[LyricsCandidate] = []
+    traces: list[SourceExecutionTrace] = []
+    if not sources:
+        return candidates, traces
+
+    def _run_one(src):
+        settings = registry.get_effective_settings(src.manifest.id)
+        trace = runner.invoke(
+            src,
+            "searchLyrics",
+            query.to_protocol_dict(),
+            settings=settings,
+            cancel_event=cancel_event,
+        )
+        return src.manifest.id, trace
+
+    with ThreadPoolExecutor(max_workers=min(4, len(sources))) as pool:
+        futs = [pool.submit(_run_one, s) for s in sources]
+        for fut in as_completed(futs):
+            sid, trace = fut.result()
+            traces.append(trace)
+            if not trace.ok or not isinstance(trace.result, list):
+                continue
+            for item in trace.result:
+                if not isinstance(item, dict):
+                    continue
+                try:
+                    cand = LyricsCandidate.model_validate(item)
+                except Exception:
+                    continue
+                cand.source_id = sid
+                cand.score = score_candidate(query, cand.title, cand.artists, cand.album, cand.duration_ms)
+                candidates.append(cand)
+
+    # Sort primarily by score, preferring synced lyrics on ties
+    candidates.sort(key=lambda c: (c.score, 1 if c.has_synced else 0), reverse=True)
+    return candidates, traces
+
+
+def _payload_to_document(payload: LyricsPayload, fallback_origin: str) -> LyricsDocument:
+    origin = payload.origin or fallback_origin
+    if payload.format == "plain":
+        return LyricsDocument(
+            lang=payload.lang,
+            origin=origin,
+            lines=[LyricLine(start_ms=0, text=ln.strip()) for ln in payload.plain.splitlines() if ln.strip()],
+        )
+    if payload.format == "structured":
+        lines: list[LyricLine] = []
+        for raw in payload.lines:
+            if not isinstance(raw, dict):
+                continue
+            text = str(raw.get("text") or "").strip()
+            if not text:
+                continue
+            start_ms = max(0, int(raw.get("startMs", raw.get("start_ms", 0)) or 0))
+            end_raw = raw.get("endMs", raw.get("end_ms"))
+            end_ms = int(end_raw) if end_raw is not None else None
+            ruby = raw.get("ruby") or None
+            trans = {
+                str(k): str(v)
+                for k, v in (raw.get("translations") or {}).items()
+                if str(k).strip() and str(v).strip()
+            }
+            lines.append(LyricLine(start_ms=start_ms, end_ms=end_ms, text=text, ruby=ruby, translations=trans))
+        lines.sort(key=lambda ln: ln.start_ms)
+        return LyricsDocument(lang=payload.lang, origin=origin, lines=lines)
+
+    # Default: "lrc"
+    if payload.translations:
+        return merge_lrc_translations(
+            payload.lrc,
+            payload.translations,
+            lang=payload.lang,
+            origin=origin,
+        )
+    doc = parse_lrc(payload.lrc, origin=origin)
+    doc.lang = payload.lang
+    return doc
+
+
+def fetch_lyrics_document(
+    registry: SourceRegistry,
+    runner: SourceRunner,
+    candidate: LyricsCandidate,
+    cancel_event: threading.Event | None = None,
+) -> tuple[LyricsDocument, SourceExecutionTrace]:
+    src = registry.get_source(candidate.source_id)
+    if src is None:
+        trace = SourceExecutionTrace(
+            source_id=candidate.source_id,
+            action="getLyrics",
+            ok=False,
+            error_code="NOT_FOUND",
+            error_message=f"Source not found: {candidate.source_id}",
+        )
+        return LyricsDocument(), trace
+    settings = registry.get_effective_settings(src.manifest.id)
+    trace = runner.invoke(
+        src,
+        "getLyrics",
+        candidate.model_dump(by_alias=True),
+        settings=settings,
+        cancel_event=cancel_event,
+    )
+    if not trace.ok or not isinstance(trace.result, dict):
+        return LyricsDocument(), trace
+    payload = LyricsPayload.model_validate(trace.result)
+    return _payload_to_document(payload, f"{candidate.source_id}:{candidate.id}"), trace
+
+
+def _is_valid_image_bytes(data: bytes) -> bool:
+    if len(data) < 12:
+        return False
+    return (
+        data.startswith(b"\xff\xd8\xff")  # JPEG
+        or data.startswith(b"\x89PNG\r\n\x1a\n")  # PNG
+        or (data.startswith(b"RIFF") and data[8:12] == b"WEBP")  # WEBP
+    )
+
+
+def download_cover_bytes(
+    url: str,
+    headers: dict[str, str] | None = None,
+    proxy_url: str = "",
+    timeout_sec: float = 15.0,
+    max_bytes: int = 15 * 1024 * 1024,
+) -> bytes:
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(f"Unsupported cover URL scheme: {parsed.scheme!r}")
+    req_headers = {"User-Agent": APP_USER_AGENT}
+    if headers:
+        req_headers.update(headers)
+    with httpx.Client(follow_redirects=True, proxy=proxy_url.strip() or None, timeout=timeout_sec) as client:
+        with client.stream("GET", url, headers=req_headers) as resp:
+            resp.raise_for_status()
+            buf = bytearray()
+            for chunk in resp.iter_bytes():
+                buf.extend(chunk)
+                if len(buf) > max_bytes:
+                    raise ValueError(f"Cover image exceeds size limit ({max_bytes} bytes)")
+    data = bytes(buf)
+    if not _is_valid_image_bytes(data):
+        raise ValueError("Downloaded cover data is not a valid JPEG/PNG/WEBP image.")
+    return data
+
+
+# ---- Diff & Safe Application ----
+_FIELD_LABELS = {
+    "title": "标题",
+    "artists": "艺术家",
+    "composers": "作曲",
+    "album": "专辑",
+    "album_artists": "专辑艺术家",
+    "track_number": "曲目号",
+    "track_total": "总曲目数",
+    "disc_number": "碟号",
+    "disc_total": "总碟数",
+    "year": "年份",
+    "genres": "流派",
+    "comment": "备注",
+    "cover": "封面",
+}
+
+_FILL_EMPTY_META_FIELDS = (
+    "artists",
+    "composers",
+    "album",
+    "album_artists",
+    "track_number",
+    "track_total",
+    "disc_number",
+    "disc_total",
+    "year",
+    "genres",
+)
+
+
+def _format_val(val: Any) -> str:
+    if val is None or val == "" or val == []:
+        return ""
+    if isinstance(val, list):
+        return "; ".join(str(x) for x in val)
+    return str(val)
+
+
+def _is_empty_val(val: Any) -> bool:
+    return val is None or val == "" or val == []
+
+
+@dataclass
+class MetadataFieldDiff:
+    field: str
+    label: str
+    current_display: str
+    candidate_display: str
+    is_current_empty: bool
+    has_candidate_value: bool
+    is_different: bool
+    default_checked: bool
+
+
+def compute_metadata_diff(meta: TrackMeta, candidate: MetadataCandidate) -> list[MetadataFieldDiff]:
+    diffs: list[MetadataFieldDiff] = []
+    for fname in (
+        "title",
+        "artists",
+        "composers",
+        "album",
+        "album_artists",
+        "track_number",
+        "track_total",
+        "disc_number",
+        "disc_total",
+        "year",
+        "genres",
+        "comment",
+    ):
+        cur = getattr(meta, fname)
+        cand = getattr(candidate, fname)
+        cur_empty = _is_empty_val(cur)
+        cand_has = not _is_empty_val(cand)
+        cur_disp = _format_val(cur)
+        cand_disp = _format_val(cand)
+        is_diff = cur_disp != cand_disp
+        diffs.append(
+            MetadataFieldDiff(
+                field=fname,
+                label=_FIELD_LABELS[fname],
+                current_display=cur_disp,
+                candidate_display=cand_disp,
+                is_current_empty=cur_empty,
+                has_candidate_value=cand_has,
+                is_different=is_diff,
+                default_checked=cur_empty and cand_has,
+            )
+        )
+
+    cover_empty = not bool(meta.cover_hash)
+    cover_has = bool(candidate.cover_url)
+    diffs.append(
+        MetadataFieldDiff(
+            field="cover",
+            label=_FIELD_LABELS["cover"],
+            current_display="（已有封面）" if meta.cover_hash else "",
+            candidate_display=candidate.cover_url or "",
+            is_current_empty=cover_empty,
+            has_candidate_value=cover_has,
+            is_different=cover_has,
+            default_checked=cover_empty and cover_has,
+        )
+    )
+    return diffs
+
+
+def apply_metadata_fields(
+    workspace: Workspace,
+    meta: TrackMeta,
+    candidate: MetadataCandidate,
+    selected_fields: set[str],
+    cover_bytes: bytes | None = None,
+) -> TrackMeta:
+    for fname in selected_fields:
+        if fname == "cover":
+            if cover_bytes:
+                meta.cover_hash = workspace.store_cover(cover_bytes)
+            continue
+        if fname in _FIELD_LABELS and hasattr(candidate, fname) and hasattr(meta, fname):
+            val = getattr(candidate, fname)
+            if not _is_empty_val(val):
+                if isinstance(val, list):
+                    setattr(meta, fname, list(val))
+                else:
+                    setattr(meta, fname, val)
+    if candidate.source_id and candidate.id:
+        meta.external_ids[candidate.source_id] = candidate.id
+    workspace.save_track_meta(meta)
+    return meta
+
+
+def merge_lyrics_translations_into_doc(
+    existing: LyricsDocument,
+    incoming: LyricsDocument,
+    tolerance_ms: int = 50,
+) -> LyricsDocument:
+    """Merge translation entries from incoming doc into existing doc without replacing original lines."""
+    if not existing.lines:
+        return incoming.model_copy(deep=True)
+    merged = existing.model_copy(deep=True)
+    for line in merged.lines:
+        best_inc: LyricLine | None = None
+        best_diff = tolerance_ms + 1
+        for inc in incoming.lines:
+            if not inc.translations:
+                continue
+            diff = abs(line.start_ms - inc.start_ms)
+            if diff <= tolerance_ms and diff < best_diff:
+                best_diff = diff
+                best_inc = inc
+        if best_inc is not None:
+            for t_lang, t_val in best_inc.translations.items():
+                if t_val and not line.translations.get(t_lang):
+                    line.translations[t_lang] = t_val
+    return merged
+
+
+# ---- Safe Batch Proposals (fill-empty-only) ----
+@dataclass
+class BatchTrackProposal:
+    track_id: str
+    title: str
+    source_id: str = ""
+    lyrics_source_id: str = ""
+    confidence: float = 0.0
+    checked: bool = False
+    meta_candidate: MetadataCandidate | None = None
+    meta_fields_to_fill: list[str] = field(default_factory=list)
+    fill_cover: bool = False
+    lyrics_doc: LyricsDocument | None = None
+    note: str = ""
+
+    def summary_text(self) -> str:
+        parts: list[str] = []
+        for f in self.meta_fields_to_fill:
+            parts.append(f"+{_FIELD_LABELS.get(f, f)}")
+        if self.fill_cover:
+            parts.append("+封面")
+        if self.lyrics_doc and self.lyrics_doc.lines:
+            has_trans = any(ln.translations for ln in self.lyrics_doc.lines)
+            parts.append("+双语歌词" if has_trans else "+歌词")
+        if not parts:
+            return self.note or "无需补齐"
+        return ", ".join(parts)
+
+
+def prepare_batch_proposals(
+    workspace: Workspace,
+    registry: SourceRegistry,
+    runner: SourceRunner,
+    track_ids: list[str],
+    fill_metadata: bool = True,
+    fill_cover: bool = True,
+    fill_lyrics: bool = True,
+    min_confidence: float = 0.65,
+    cancel_event: threading.Event | None = None,
+    progress_cb: Callable[[int, int, str], None] | None = None,
+) -> list[BatchTrackProposal]:
+    proposals: list[BatchTrackProposal] = []
+    total = len(track_ids)
+
+    for idx, tid in enumerate(track_ids):
+        if cancel_event is not None and cancel_event.is_set():
+            break
+        try:
+            meta = workspace.load_track_meta(tid)
+        except Exception:
+            continue
+        if progress_cb:
+            progress_cb(idx + 1, total, meta.title)
+
+        query = build_query_from_meta(meta)
+        prop = BatchTrackProposal(track_id=tid, title=meta.title)
+
+        need_meta_fields = [f for f in _FILL_EMPTY_META_FIELDS if _is_empty_val(getattr(meta, f))]
+        need_cover = fill_cover and not bool(meta.cover_hash)
+        need_lyrics = fill_lyrics and not bool(workspace.load_lyrics(tid).lines)
+
+        if (fill_metadata and need_meta_fields) or need_cover:
+            cands, _traces = search_metadata_multi(registry, runner, query, cancel_event=cancel_event)
+            if cands:
+                best = cands[0]
+                detailed, _dt = fetch_metadata_detail(registry, runner, best, cancel_event=cancel_event)
+                prop.source_id = detailed.source_id
+                prop.confidence = detailed.score
+                prop.meta_candidate = detailed
+                if fill_metadata:
+                    for f in need_meta_fields:
+                        if not _is_empty_val(getattr(detailed, f)):
+                            prop.meta_fields_to_fill.append(f)
+                if need_cover and detailed.cover_url:
+                    prop.fill_cover = True
+
+        if need_lyrics and not (cancel_event and cancel_event.is_set()):
+            lcands, _ltraces = search_lyrics_multi(registry, runner, query, cancel_event=cancel_event)
+            if lcands:
+                lbest = lcands[0]
+                doc, _lt = fetch_lyrics_document(registry, runner, lbest, cancel_event=cancel_event)
+                if doc.lines:
+                    prop.lyrics_source_id = lbest.source_id
+                    prop.lyrics_doc = doc
+                    if prop.confidence == 0.0:
+                        prop.confidence = lbest.score
+                    if not prop.source_id:
+                        prop.source_id = lbest.source_id
+
+        has_changes = bool(prop.meta_fields_to_fill or prop.fill_cover or (prop.lyrics_doc and prop.lyrics_doc.lines))
+        if not has_changes:
+            prop.note = "无新增空字段可补齐"
+        prop.checked = has_changes and (prop.confidence >= min_confidence)
+        proposals.append(prop)
+
+    return proposals
+
+
+def apply_batch_proposals(
+    workspace: Workspace,
+    proposals: list[BatchTrackProposal],
+    proxy_url: str = "",
+    progress_cb: Callable[[int, int, str], None] | None = None,
+) -> dict[str, Any]:
+    selected = [p for p in proposals if p.checked]
+    summary: dict[str, Any] = {"updated": 0, "covers": 0, "lyrics": 0, "errors": []}
+    total = len(selected)
+
+    for idx, prop in enumerate(selected):
+        if progress_cb:
+            progress_cb(idx + 1, total, prop.title)
+        try:
+            meta = workspace.load_track_meta(prop.track_id)
+            changed = False
+
+            if prop.meta_candidate is not None:
+                cand = prop.meta_candidate
+                # Defensively re-check emptiness so non-empty fields are never overwritten
+                for f in prop.meta_fields_to_fill:
+                    if f not in _FILL_EMPTY_META_FIELDS:
+                        continue
+                    if _is_empty_val(getattr(meta, f)) and not _is_empty_val(getattr(cand, f)):
+                        val = getattr(cand, f)
+                        setattr(meta, f, list(val) if isinstance(val, list) else val)
+                        changed = True
+
+                if prop.fill_cover and not meta.cover_hash and cand.cover_url:
+                    try:
+                        img = download_cover_bytes(cand.cover_url, headers=cand.cover_headers, proxy_url=proxy_url)
+                        meta.cover_hash = workspace.store_cover(img)
+                        summary["covers"] += 1
+                        changed = True
+                    except Exception as exc:
+                        summary["errors"].append({"track_id": prop.track_id, "error": f"Cover download failed: {exc}"})
+
+                if changed and cand.source_id and cand.id:
+                    meta.external_ids[cand.source_id] = cand.id
+
+            if changed:
+                workspace.save_track_meta(meta)
+
+            if prop.lyrics_doc and prop.lyrics_doc.lines:
+                existing_lyrics = workspace.load_lyrics(prop.track_id)
+                if not existing_lyrics.lines:
+                    workspace.save_lyrics(prop.track_id, prop.lyrics_doc)
+                    summary["lyrics"] += 1
+                    changed = True
+
+            if changed:
+                summary["updated"] += 1
+        except Exception as exc:
+            summary["errors"].append({"track_id": prop.track_id, "error": str(exc)})
+
+    return summary
