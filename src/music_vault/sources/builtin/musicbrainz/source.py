@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import sys
-import time
 from typing import Any
 
 import requests
@@ -59,35 +58,26 @@ def _make_session(context: dict[str, Any]) -> requests.Session:
     return session
 
 
-def _get_with_retry(
-    session: requests.Session,
-    url: str,
-    params: dict[str, Any],
-    max_retries: int = 2,
-) -> requests.Response:
-    """Issue GET with retry on transient 429/503 responses and stderr diagnostics."""
-    last_resp: requests.Response | None = None
-    for attempt in range(max_retries + 1):
-        resp = session.get(url, params=params, timeout=20.0)
-        last_resp = resp
+def _extract_error_snippet(resp: requests.Response) -> str:
+    try:
+        body = resp.json()
+        if isinstance(body, dict) and body.get("error"):
+            return str(body["error"]).strip()[:200]
+    except Exception:
+        pass
+    return (resp.text or "").strip().replace("\n", " ")[:200]
+
+
+def _get_json(session: requests.Session, url: str, params: dict[str, Any]) -> dict[str, Any]:
+    resp = session.get(url, params=params, timeout=20.0)
+    if resp.status_code >= 400:
+        snippet = _extract_error_snippet(resp)
+        extra = f" ({snippet})" if snippet else ""
+        print(f"[musicbrainz] GET {url} -> {resp.status_code}{extra}", file=sys.stderr, flush=True)
+    else:
         print(f"[musicbrainz] GET {url} -> {resp.status_code}", file=sys.stderr, flush=True)
-        if resp.status_code in (429, 503) and attempt < max_retries:
-            retry_after = resp.headers.get("retry-after", "").strip()
-            try:
-                wait = max(0.0, min(4.0, float(retry_after)))
-            except ValueError:
-                wait = 1.5
-            print(
-                f"[musicbrainz] Transient HTTP {resp.status_code}, retrying in {wait:.1f}s ({attempt + 1}/{max_retries})",
-                file=sys.stderr,
-                flush=True,
-            )
-            time.sleep(wait)
-            continue
-        break
-    assert last_resp is not None
-    last_resp.raise_for_status()
-    return last_resp
+    resp.raise_for_status()
+    return resp.json()
 
 
 def _search_metadata(payload: dict[str, Any], settings: dict[str, Any], context: dict[str, Any]) -> list[dict[str, Any]]:
@@ -111,8 +101,7 @@ def _search_metadata(payload: dict[str, Any], settings: dict[str, Any], context:
         return []
 
     with _make_session(context) as session:
-        resp = _get_with_retry(session, f"{base}/recording", {"query": query_str, "fmt": "json", "limit": 12})
-        data = resp.json()
+        data = _get_json(session, f"{base}/recording", {"query": query_str, "fmt": "json", "limit": 12})
     print(f"[musicbrainz] query={query_str!r} -> {len(data.get('recordings') or [])} recordings", file=sys.stderr, flush=True)
 
     results: list[dict[str, Any]] = []
@@ -157,12 +146,11 @@ def _get_metadata_detail(payload: dict[str, Any], settings: dict[str, Any], cont
     preferred_release_id = str(extra.get("releaseId") or "")
 
     with _make_session(context) as session:
-        resp = _get_with_retry(
+        rec = _get_json(
             session,
             f"{base}/recording/{rec_id}",
             {"inc": "artists+releases+work-rels+artist-rels+genres+tags", "fmt": "json"},
         )
-        rec = resp.json()
 
     composers: list[str] = []
     for rel in rec.get("relations") or []:
@@ -260,10 +248,12 @@ def handle_request(req: dict[str, Any]) -> dict[str, Any]:
         return {"id": req_id, "ok": True, "result": result}
     except requests.HTTPError as exc:
         code = f"HTTP_{exc.response.status_code}" if exc.response is not None else "HTTP_ERROR"
+        detail = _extract_error_snippet(exc.response) if exc.response is not None else ""
+        msg = f"{exc} | {detail}" if detail else str(exc)
         return {
             "id": req_id,
             "ok": False,
-            "error": {"code": code, "message": str(exc)},
+            "error": {"code": code, "message": msg},
         }
     except Exception as exc:
         return {"id": req_id, "ok": False, "error": {"code": "ERROR", "message": str(exc)}}

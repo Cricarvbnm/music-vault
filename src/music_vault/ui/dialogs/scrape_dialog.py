@@ -40,6 +40,7 @@ from ...sources.matcher import (
     fetch_metadata_detail,
     format_traces_log,
     merge_lyrics_translations_into_doc,
+    score_candidate,
     search_lyrics_multi,
     search_metadata_multi,
 )
@@ -108,6 +109,9 @@ class ScrapeDialog(QDialog):
         self.meta_title_edit = QLineEdit(q.title)
         self.meta_artist_edit = QLineEdit(q.artist)
         self.meta_album_edit = QLineEdit(q.album)
+        for le in (self.meta_title_edit, self.meta_artist_edit, self.meta_album_edit):
+            le.setClearButtonEnabled(True)
+            le.returnPressed.connect(self._on_search_metadata)
         self.meta_search_btn = QPushButton("搜索元数据")
         self.meta_search_btn.setObjectName("primaryBtn")
         self.meta_search_btn.clicked.connect(self._on_search_metadata)
@@ -203,8 +207,13 @@ class ScrapeDialog(QDialog):
         q = build_query_from_meta(self.meta)
         q_row = QHBoxLayout()
         self.lyr_title_edit = QLineEdit(q.title)
-        self.lyr_artist_edit = QLineEdit(q.artist)
-        self.lyr_album_edit = QLineEdit(q.album)
+        self.lyr_artist_edit = QLineEdit("")
+        self.lyr_artist_edit.setPlaceholderText("可选，留空搜索范围更广")
+        self.lyr_album_edit = QLineEdit("")
+        self.lyr_album_edit.setPlaceholderText("可选")
+        for le in (self.lyr_title_edit, self.lyr_artist_edit, self.lyr_album_edit):
+            le.setClearButtonEnabled(True)
+            le.returnPressed.connect(self._on_search_lyrics)
         self.lyr_search_btn = QPushButton("搜索歌词")
         self.lyr_search_btn.setObjectName("primaryBtn")
         self.lyr_search_btn.clicked.connect(self._on_search_lyrics)
@@ -500,6 +509,18 @@ class ScrapeDialog(QDialog):
         def _ok(res) -> None:
             self.lyr_search_btn.setEnabled(True)
             cands, traces = res
+            if not artist and self.meta.artists:
+                rank_query = SearchQuery(
+                    title=title,
+                    artist=self.meta.artists[0],
+                    artists=list(self.meta.artists),
+                    album=album,
+                    duration_ms=self.meta.source.duration_ms,
+                    keyword=title,
+                )
+                for c in cands:
+                    c.score = score_candidate(rank_query, c.title, c.artists, c.album, c.duration_ms)
+                cands.sort(key=lambda c: (c.score, 1 if c.has_synced else 0), reverse=True)
             self._lyrics_candidates = cands
             self._lyr_traces = list(traces)
             self._lyr_notes = []

@@ -88,6 +88,9 @@ def test_ui_empty_scan_edit_and_dialogs(tmp_path: Path):
     assert scrape_dlg.meta_log_view is not None
     assert scrape_dlg.lyr_log_btn is not None
     assert scrape_dlg.lyr_log_view is not None
+    assert scrape_dlg.lyr_title_edit.text() != ""
+    assert scrape_dlg.lyr_artist_edit.text() == ""
+    assert scrape_dlg.lyr_album_edit.text() == ""
     scrape_dlg.close()
 
     batch_dlg = BatchScrapeDialog(win.workspace, reg, [tid], win.app_settings, parent=win)

@@ -228,25 +228,9 @@ class _MockAPIHandler(BaseHTTPRequestHandler):
         qs = parse_qs(parsed.query)
         if parsed.path == "/ws-flaky/2/recording":
             type(self).flaky_hits += 1
-            if type(self).flaky_hits == 1:
-                self.send_response(503)
-                self.send_header("Retry-After", "0")
-                self.send_header("Content-Length", "0")
-                self.end_headers()
-                return
-            body = json.dumps(
-                {
-                    "recordings": [
-                        {
-                            "id": "mb-rec-retry",
-                            "title": "RetrySong",
-                            "length": 180000,
-                            "artist-credit": [{"name": "Tester"}],
-                        }
-                    ]
-                }
-            ).encode("utf-8")
-            self._send(200, "application/json", body)
+            body = json.dumps({"error": "Your requests are exceeding the allowable rate limit."}).encode("utf-8")
+            self._send(503, "application/json", body)
+            return
         elif parsed.path == "/ws/2/recording":
             body = json.dumps(
                 {
@@ -416,7 +400,7 @@ def test_builtin_sources_end_to_end_and_safe_fill_empty_batch(tmp_path: Path):
         server.server_close()
 
 
-def test_format_traces_log_and_musicbrainz_503_retry(tmp_path: Path):
+def test_format_traces_log_and_musicbrainz_503_fail_fast_with_body(tmp_path: Path):
     formatted = format_traces_log(
         [
             SourceExecutionTrace(
@@ -465,10 +449,11 @@ def test_format_traces_log_and_musicbrainz_503_retry(tmp_path: Path):
                 {"title": "RetrySong", "artist": "", "artists": [], "album": "", "keyword": "RetrySong"},
                 settings=reg.get_effective_settings("builtin.musicbrainz"),
             )
-            assert trace.ok
-            assert _MockAPIHandler.flaky_hits == 2
-            assert any("503" in ln and "retrying" in ln for ln in trace.stderr_logs)
-            assert trace.result[0]["id"] == "mb-rec-retry"
+            assert not trace.ok
+            assert trace.error_code == "HTTP_503"
+            assert _MockAPIHandler.flaky_hits == 1
+            assert "exceeding the allowable rate limit" in trace.error_message
+            assert "exceeding the allowable rate limit" in "\n".join(trace.stderr_logs)
     finally:
         server.shutdown()
         server.server_close()
