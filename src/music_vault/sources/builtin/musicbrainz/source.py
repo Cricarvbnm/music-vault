@@ -39,9 +39,23 @@ def _extract_year(date_str: str | None) -> str:
     return s[:4] if len(s) >= 4 and s[:4].isdigit() else ""
 
 
-def _pick_best_release(releases: list[dict[str, Any]] | None) -> dict[str, Any] | None:
+def _pick_best_release(
+    releases: list[dict[str, Any]] | None,
+    preferred_album: str = "",
+) -> dict[str, Any] | None:
     if not releases:
         return None
+    want = preferred_album.strip().lower()
+    if want:
+        for rel in releases:
+            if (
+                str(rel.get("status") or "").lower() == "official"
+                and str(rel.get("title") or "").strip().lower() == want
+            ):
+                return rel
+        for rel in releases:
+            if str(rel.get("title") or "").strip().lower() == want:
+                return rel
     for rel in releases:
         if str(rel.get("status") or "").lower() == "official":
             return rel
@@ -94,7 +108,7 @@ def _search_metadata(payload: dict[str, Any], settings: dict[str, Any], context:
         clauses.append(f'recording:"{_escape_lucene(title)}"')
     if artist:
         clauses.append(f'artist:"{_escape_lucene(artist)}"')
-    if album:
+    if not clauses and album:
         clauses.append(f'release:"{_escape_lucene(album)}"')
     query_str = " AND ".join(clauses) if clauses else keyword
     if not query_str:
@@ -110,7 +124,7 @@ def _search_metadata(payload: dict[str, Any], settings: dict[str, Any], context:
         if not rec_id:
             continue
         releases = rec.get("releases") or []
-        best_rel = _pick_best_release(releases)
+        best_rel = _pick_best_release(releases, preferred_album=album)
         rel_id = str(best_rel.get("id") or "") if best_rel else ""
         rel_title = str(best_rel.get("title") or "") if best_rel else ""
         rel_date = str(best_rel.get("date") or "") if best_rel else ""

@@ -21,7 +21,9 @@ from music_vault.sources.matcher import (
     fetch_metadata_detail,
     format_traces_log,
     prepare_batch_proposals,
+    search_lyrics_for_track,
     search_lyrics_multi,
+    search_metadata_for_track,
     search_metadata_multi,
 )
 from music_vault.sources.models import SearchQuery, SourceExecutionTrace
@@ -486,6 +488,173 @@ def test_ipv6_cidr_no_proxy_works_without_env_tampering(tmp_path: Path, monkeypa
 
         img = download_cover_bytes(f"http://127.0.0.1:{port}/img/1200x1200bb.jpg")
         assert img.startswith(b"\x89PNG")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_search_for_track_artist_first_and_fast_source_fallback(tmp_path: Path):
+    log_path = tmp_path / "calls.jsonl"
+    reg = SourceRegistry(sources_dir=tmp_path / "sources", secrets_path=tmp_path / "secrets.json")
+    for builtin_id in ("builtin.musicbrainz", "builtin.itunes", "builtin.lrclib"):
+        reg.set_enabled(builtin_id, False)
+
+    script = f"""
+import json, sys
+from pathlib import Path
+log = Path({str(log_path)!r})
+req = json.loads(sys.stdin.readline())
+sid = req["action"]
+p = req.get("payload") or {{}}
+artist = (p.get("artist") or "").strip()
+title = (p.get("title") or "").strip()
+src_tag = sys.argv[1]
+with log.open("a", encoding="utf-8") as f:
+    f.write(json.dumps({{"src": src_tag, "action": sid, "title": title, "artist": artist}}, ensure_ascii=False) + "\\n")
+
+res = []
+if src_tag == "fast":
+    if artist == "ExactArtist":
+        res = [{{"id": "exact_1", "title": title, "artists": ["ExactArtist"], "durationMs": 238000, "hasSynced": True}}]
+    elif artist == "" and title == "LocalizedSong":
+        res = [{{"id": "fb_1", "title": title, "artists": ["OriginalJPName"], "durationMs": 238000, "hasSynced": True}}]
+print(json.dumps({{"id": req["id"], "ok": True, "result": res}}, ensure_ascii=False), flush=True)
+"""
+
+    fast_dir = _make_source_dir(
+        tmp_path / "fast_src",
+        {
+            "id": "ext.fast",
+            "name": "Fast Source",
+            "capabilities": ["metadata", "lyrics"],
+            "command": ["{python}", "source.py", "fast"],
+            "rateLimitMs": 0,
+        },
+        script,
+    )
+    slow_dir = _make_source_dir(
+        tmp_path / "slow_src",
+        {
+            "id": "ext.slow",
+            "name": "Slow Source",
+            "capabilities": ["metadata", "lyrics"],
+            "command": ["{python}", "source.py", "slow"],
+            "rateLimitMs": 100,
+        },
+        script,
+    )
+    reg.import_source_dir(fast_dir, link_only=True)
+    reg.import_source_dir(slow_dir, link_only=True)
+
+    ws = Workspace(tmp_path / "ws")
+    meta_exact = _make_track(ws, "trk_exact", title="HitSong", artists=["ExactArtist"])
+    meta_loc = _make_track(ws, "trk_loc", title="LocalizedSong", artists=["中文译名"])
+
+    def _read_calls() -> list[dict]:
+        if not log_path.is_file():
+            return []
+        return [json.loads(ln) for ln in log_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+
+    with SourceRunner() as runner:
+        # 1. Strong hit on primary title+artist -> NO fallback call
+        mc, _ = search_metadata_for_track(reg, runner, meta_exact)
+        assert len(mc) == 1 and mc[0].id == "exact_1"
+        calls = _read_calls()
+        assert all(c["artist"] == "ExactArtist" for c in calls)
+        log_path.unlink(missing_ok=True)
+
+        # 2. Localized artist returns 0 hits -> fallback runs ONLY on fast source (rateLimitMs == 0)
+        mc2, _ = search_metadata_for_track(reg, runner, meta_loc)
+        assert len(mc2) == 1 and mc2[0].id == "fb_1"
+        calls = _read_calls()
+        fb_calls = [c for c in calls if c["artist"] == ""]
+        assert len(fb_calls) == 1 and fb_calls[0]["src"] == "fast"
+        log_path.unlink(missing_ok=True)
+
+        lc2, _ = search_lyrics_for_track(reg, runner, meta_loc)
+        assert len(lc2) == 1 and lc2[0].id == "fb_1"
+        calls = _read_calls()
+        fb_calls = [c for c in calls if c["artist"] == ""]
+        assert len(fb_calls) == 1 and fb_calls[0]["src"] == "fast"
+        log_path.unlink(missing_ok=True)
+
+        # 3. Explicit artist="" performs title-only directly (no second call)
+        mc3, _ = search_metadata_for_track(reg, runner, meta_loc, artist="")
+        assert len(mc3) == 1 and mc3[0].id == "fb_1"
+        calls = _read_calls()
+        assert len(calls) == 2  # 1 call to fast + 1 call to slow, no fallback
+        assert all(c["artist"] == "" for c in calls)
+
+
+class _MBQueryCaptureHandler(BaseHTTPRequestHandler):
+    queries: list[str] = []
+
+    def log_message(self, format: str, *args) -> None:  # noqa: A002
+        return
+
+    def do_GET(self) -> None:  # noqa: N802
+        parsed = urlparse(self.path)
+        qs = parse_qs(parsed.query)
+        q = (qs.get("query") or [""])[0]
+        type(self).queries.append(q)
+        body = json.dumps(
+            {
+                "recordings": [
+                    {
+                        "id": "mb-r1",
+                        "title": "Aoi",
+                        "length": 256000,
+                        "artist-credit": [{"name": "サカナクション"}],
+                        "releases": [
+                            {"id": "rel-other", "title": "Best Album", "status": "Official", "date": "2018-01-01"},
+                            {"id": "rel-match", "title": "sakanaction", "status": "Official", "date": "2013-03-13"},
+                        ],
+                    }
+                ]
+            }
+        ).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def test_musicbrainz_omits_hard_release_clause_and_prefers_matching_album(tmp_path: Path):
+    _MBQueryCaptureHandler.queries = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _MBQueryCaptureHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        reg = SourceRegistry(sources_dir=tmp_path / "sources", secrets_path=tmp_path / "secrets.json")
+        reg.save_source_settings(
+            "builtin.musicbrainz",
+            {"baseUrl": f"http://127.0.0.1:{port}/ws/2", "coverArtBaseUrl": f"http://127.0.0.1:{port}/caa"},
+        )
+        with SourceRunner() as runner:
+            mb = reg.get_source("builtin.musicbrainz")
+            assert mb is not None
+            trace = runner.invoke(
+                mb,
+                "searchMetadata",
+                {
+                    "title": "Aoi",
+                    "artist": "サカナクション",
+                    "artists": ["サカナクション"],
+                    "album": "sakanaction",
+                    "keyword": "Aoi サカナクション",
+                },
+                settings=reg.get_effective_settings("builtin.musicbrainz"),
+            )
+            assert trace.ok
+            assert len(_MBQueryCaptureHandler.queries) == 1
+            sent_q = _MBQueryCaptureHandler.queries[0]
+            assert 'recording:"Aoi"' in sent_q
+            assert 'artist:"サカナクション"' in sent_q
+            assert "release:" not in sent_q
+            assert trace.result[0]["album"] == "sakanaction"
+            assert trace.result[0]["extra"]["releaseId"] == "rel-match"
     finally:
         server.shutdown()
         server.server_close()

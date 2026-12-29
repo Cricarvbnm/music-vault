@@ -126,8 +126,8 @@ class ScrapeDialog(QDialog):
         q_row = QHBoxLayout()
         q_row.setSpacing(8)
         self.meta_title_edit = QLineEdit(q.title)
-        self.meta_artist_edit = QLineEdit("")
-        self.meta_artist_edit.setPlaceholderText("可选，留空搜索范围更广")
+        self.meta_artist_edit = QLineEdit(q.artist)
+        self.meta_artist_edit.setPlaceholderText("可选，留空仅按标题搜索")
         self.meta_album_edit = QLineEdit("")
         self.meta_album_edit.setPlaceholderText("可选")
         for le in (self.meta_title_edit, self.meta_artist_edit, self.meta_album_edit):
@@ -255,8 +255,8 @@ class ScrapeDialog(QDialog):
         q_row = QHBoxLayout()
         q_row.setSpacing(8)
         self.lyr_title_edit = QLineEdit(q.title)
-        self.lyr_artist_edit = QLineEdit("")
-        self.lyr_artist_edit.setPlaceholderText("可选，留空搜索范围更广")
+        self.lyr_artist_edit = QLineEdit(q.artist)
+        self.lyr_artist_edit.setPlaceholderText("可选，留空仅按标题搜索")
         self.lyr_album_edit = QLineEdit("")
         self.lyr_album_edit.setPlaceholderText("可选")
         for le in (self.lyr_title_edit, self.lyr_artist_edit, self.lyr_album_edit):

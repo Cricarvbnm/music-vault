@@ -259,21 +259,66 @@ def _build_track_search_query(
     )
 
 
+FALLBACK_MIN_SCORE = 0.5
+
+
+def _select_fast_source_ids(
+    registry: SourceRegistry,
+    capability: str,
+    source_ids: list[str] | None,
+) -> list[str]:
+    sources = registry.list_sources(capability=capability, enabled_only=(source_ids is None))
+    if source_ids is not None:
+        wanted = set(source_ids)
+        sources = [s for s in sources if s.manifest.id in wanted]
+    return [s.manifest.id for s in sources if s.manifest.rate_limit_ms == 0]
+
+
+def _merge_candidates(
+    primary: list[Any],
+    fallback: list[Any],
+    *,
+    is_lyrics: bool = False,
+) -> list[Any]:
+    def _rank(c: Any) -> Any:
+        return (c.score, 1 if c.has_synced else 0) if is_lyrics else c.score
+
+    best: dict[tuple[str, str], Any] = {}
+    for c in list(primary) + list(fallback):
+        key = (c.source_id, c.id)
+        prev = best.get(key)
+        if prev is None or _rank(c) > _rank(prev):
+            best[key] = c
+    merged = list(best.values())
+    merged.sort(key=_rank, reverse=True)
+    return merged
+
+
 def search_metadata_for_track(
     registry: SourceRegistry,
     runner: SourceRunner,
     meta: TrackMeta,
     *,
     title: str | None = None,
-    artist: str = "",
+    artist: str | None = None,
     album: str = "",
     source_ids: list[str] | None = None,
     cancel_event: threading.Event | None = None,
 ) -> tuple[list[MetadataCandidate], list[SourceExecutionTrace]]:
-    """Search metadata for a track and re-score locally with track artists when artist filter is omitted."""
+    """Search title + artist first, falling back to title-only on fast sources when weak/empty."""
     q_title = (title if title is not None else meta.title).strip()
-    q_artist = artist.strip()
+    q_artist = (artist if artist is not None else (meta.artists[0] if meta.artists else "")).strip()
     q_album = album.strip()
+    rank_artists = list(dict.fromkeys([a for a in ([q_artist] if q_artist else []) + list(meta.artists) if a]))
+    rank_query = SearchQuery(
+        title=q_title,
+        artist=rank_artists[0] if rank_artists else "",
+        artists=rank_artists,
+        album=q_album,
+        duration_ms=meta.source.duration_ms,
+        keyword=q_title,
+    )
+
     query = _build_track_search_query(q_title, q_artist, q_album, meta.source.duration_ms)
     cands, traces = search_metadata_multi(
         registry,
@@ -282,18 +327,26 @@ def search_metadata_for_track(
         source_ids=source_ids,
         cancel_event=cancel_event,
     )
-    if not q_artist and meta.artists:
-        rank_query = SearchQuery(
-            title=q_title,
-            artist=meta.artists[0],
-            artists=list(meta.artists),
-            album=q_album,
-            duration_ms=meta.source.duration_ms,
-            keyword=q_title,
-        )
+    if rank_artists != query.artists:
         for c in cands:
             c.score = score_candidate(rank_query, c.title, c.artists, c.album, c.duration_ms)
         cands.sort(key=lambda c: c.score, reverse=True)
+
+    if q_title and q_artist and (not cands or cands[0].score < FALLBACK_MIN_SCORE):
+        fast_ids = _select_fast_source_ids(registry, "metadata", source_ids)
+        if fast_ids:
+            fb_query = _build_track_search_query(q_title, "", "", meta.source.duration_ms)
+            fb_cands, fb_traces = search_metadata_multi(
+                registry,
+                runner,
+                fb_query,
+                source_ids=fast_ids,
+                cancel_event=cancel_event,
+            )
+            traces.extend(fb_traces)
+            for c in fb_cands:
+                c.score = score_candidate(rank_query, c.title, c.artists, c.album, c.duration_ms)
+            cands = _merge_candidates(cands, fb_cands, is_lyrics=False)
     return cands, traces
 
 
@@ -303,15 +356,25 @@ def search_lyrics_for_track(
     meta: TrackMeta,
     *,
     title: str | None = None,
-    artist: str = "",
+    artist: str | None = None,
     album: str = "",
     source_ids: list[str] | None = None,
     cancel_event: threading.Event | None = None,
 ) -> tuple[list[LyricsCandidate], list[SourceExecutionTrace]]:
-    """Search lyrics for a track and re-score locally with track artists when artist filter is omitted."""
+    """Search title + artist first, falling back to title-only on fast sources when weak/empty."""
     q_title = (title if title is not None else meta.title).strip()
-    q_artist = artist.strip()
+    q_artist = (artist if artist is not None else (meta.artists[0] if meta.artists else "")).strip()
     q_album = album.strip()
+    rank_artists = list(dict.fromkeys([a for a in ([q_artist] if q_artist else []) + list(meta.artists) if a]))
+    rank_query = SearchQuery(
+        title=q_title,
+        artist=rank_artists[0] if rank_artists else "",
+        artists=rank_artists,
+        album=q_album,
+        duration_ms=meta.source.duration_ms,
+        keyword=q_title,
+    )
+
     query = _build_track_search_query(q_title, q_artist, q_album, meta.source.duration_ms)
     cands, traces = search_lyrics_multi(
         registry,
@@ -320,18 +383,26 @@ def search_lyrics_for_track(
         source_ids=source_ids,
         cancel_event=cancel_event,
     )
-    if not q_artist and meta.artists:
-        rank_query = SearchQuery(
-            title=q_title,
-            artist=meta.artists[0],
-            artists=list(meta.artists),
-            album=q_album,
-            duration_ms=meta.source.duration_ms,
-            keyword=q_title,
-        )
+    if rank_artists != query.artists:
         for c in cands:
             c.score = score_candidate(rank_query, c.title, c.artists, c.album, c.duration_ms)
         cands.sort(key=lambda c: (c.score, 1 if c.has_synced else 0), reverse=True)
+
+    if q_title and q_artist and (not cands or cands[0].score < FALLBACK_MIN_SCORE):
+        fast_ids = _select_fast_source_ids(registry, "lyrics", source_ids)
+        if fast_ids:
+            fb_query = _build_track_search_query(q_title, "", "", meta.source.duration_ms)
+            fb_cands, fb_traces = search_lyrics_multi(
+                registry,
+                runner,
+                fb_query,
+                source_ids=fast_ids,
+                cancel_event=cancel_event,
+            )
+            traces.extend(fb_traces)
+            for c in fb_cands:
+                c.score = score_candidate(rank_query, c.title, c.artists, c.album, c.duration_ms)
+            cands = _merge_candidates(cands, fb_cands, is_lyrics=True)
     return cands, traces
 
 
