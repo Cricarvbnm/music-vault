@@ -137,6 +137,26 @@ def _pick_translation(translations: dict[str, str], preferred_lang: str = "") ->
     return _pick_translation_pair(translations, preferred_lang)[1]
 
 
+def _align_word_spans(
+    spans: list[tuple[int, int, str, str | None]],
+    w_start: int,
+    w_end: int,
+) -> str | None:
+    parts: list[str] = []
+    for s_start, s_end, base, reading in spans:
+        if s_end <= w_start or s_start >= w_end:
+            continue
+        if s_start < w_start or s_end > w_end:
+            if reading is not None:
+                return None
+            parts.append(base[max(0, w_start - s_start) : min(len(base), w_end - s_start)])
+        elif reading is not None:
+            parts.append(f"{{{base}|{reading}}}")
+        else:
+            parts.append(base)
+    return "".join(parts) if parts else None
+
+
 def align_ruby_to_words(line_ruby: str | None, words: list[LyricWord]) -> list[str | None]:
     """Align line-level {base|reading} annotations onto word spans without splitting tokens."""
     result: list[str | None] = [w.ruby if w.ruby else None for w in words]
@@ -155,24 +175,8 @@ def align_ruby_to_words(line_ruby: str | None, words: list[LyricWord]) -> list[s
         w_start = word_cursor
         w_end = w_start + len(word.text)
         word_cursor = w_end
-        if result[idx] is not None:
-            continue
-        parts: list[str] = []
-        ok = True
-        for s_start, s_end, base, reading in spans:
-            if s_end <= w_start or s_start >= w_end:
-                continue
-            if s_start < w_start or s_end > w_end:
-                if reading is not None:
-                    ok = False
-                    break
-                parts.append(base[max(0, w_start - s_start) : min(len(base), w_end - s_start)])
-            elif reading is not None:
-                parts.append(f"{{{base}|{reading}}}")
-            else:
-                parts.append(base)
-        if ok and parts:
-            result[idx] = "".join(parts)
+        if result[idx] is None:
+            result[idx] = _align_word_spans(spans, w_start, w_end)
     return result
 
 
@@ -207,6 +211,70 @@ def _render_ttml_ruby_content(ruby_text: str) -> str:
     return "".join(parts)
 
 
+def _render_line_ruby_layers(
+    line: LyricLine,
+    *,
+    ruby_mode: LyricsRubyMode,
+    ruby_template: str,
+) -> list[str]:
+    if ruby_mode == "inline" and line.ruby:
+        return [render_ruby_inline(line.ruby, template=ruby_template)]
+    if ruby_mode == "reading_only" and line.ruby:
+        return [render_ruby_reading(line.ruby)]
+    layers = [line.text]
+    if ruby_mode == "separate_line" and line.ruby:
+        reading = render_ruby_reading(line.ruby)
+        if reading and reading != line.text:
+            layers.append(reading)
+    return layers
+
+
+def _render_elrc_word_layers(
+    line: LyricLine,
+    *,
+    ruby_mode: LyricsRubyMode,
+    ruby_template: str,
+) -> list[str]:
+    aligned = align_ruby_to_words(line.ruby, line.words)
+    chunks = [
+        f"{format_elrc_word_timestamp(word.start_ms)}"
+        f"{_render_word_text(word, w_ruby, ruby_mode=ruby_mode, ruby_template=ruby_template)}"
+        for word, w_ruby in zip(line.words, aligned, strict=True)
+    ]
+    last_word = line.words[-1]
+    if last_word.end_ms is not None and last_word.end_ms > last_word.start_ms:
+        chunks.append(format_elrc_word_timestamp(last_word.end_ms))
+
+    layers = ["".join(chunks)]
+    if ruby_mode == "separate_line" and line.ruby:
+        reading = render_ruby_reading(line.ruby)
+        if reading and reading != line.text:
+            layers.append(reading)
+    return layers
+
+
+def _append_lrc_layers(
+    out: list[str],
+    line: LyricLine,
+    layers: list[str],
+    *,
+    layout: LyricsLayout,
+    include_translation: bool,
+    trans_lang: str,
+    inline_separator: str,
+) -> None:
+    if include_translation:
+        trans = _pick_translation(line.translations, trans_lang)
+        if trans:
+            layers.append(trans)
+
+    ts = format_timestamp(line.start_ms)
+    if layout == "inline":
+        out.append(f"{ts}{inline_separator.join(layers)}")
+    else:
+        out.extend(f"{ts}{layer}" for layer in layers)
+
+
 def compile_elrc(
     doc: LyricsDocument,
     *,
@@ -223,46 +291,94 @@ def compile_elrc(
 
     out: list[str] = []
     for line in doc.lines:
-        ts = format_timestamp(line.start_ms)
-        if line.words:
-            aligned = align_ruby_to_words(line.ruby, line.words)
-            chunks: list[str] = []
-            for word, w_ruby in zip(line.words, aligned, strict=True):
-                w_txt = _render_word_text(word, w_ruby, ruby_mode=ruby_mode, ruby_template=ruby_template)
-                chunks.append(f"{format_elrc_word_timestamp(word.start_ms)}{w_txt}")
-            last_word = line.words[-1]
-            if last_word.end_ms is not None and last_word.end_ms > last_word.start_ms:
-                chunks.append(format_elrc_word_timestamp(last_word.end_ms))
-            primary = "".join(chunks)
-            layers = [primary]
-            if ruby_mode == "separate_line" and line.ruby:
-                reading = render_ruby_reading(line.ruby)
-                if reading and reading != line.text:
-                    layers.append(reading)
-        elif ruby_mode == "inline" and line.ruby:
-            layers = [render_ruby_inline(line.ruby, template=ruby_template)]
-        elif ruby_mode == "reading_only" and line.ruby:
-            layers = [render_ruby_reading(line.ruby)]
-        elif ruby_mode == "separate_line":
-            layers = [line.text]
-            if line.ruby:
-                reading = render_ruby_reading(line.ruby)
-                if reading and reading != line.text:
-                    layers.append(reading)
-        else:
-            layers = [line.text]
-
-        if include_translation:
-            trans = _pick_translation(line.translations, trans_lang)
-            if trans:
-                layers.append(trans)
-
-        if layout == "inline":
-            out.append(f"{ts}{inline_separator.join(layers)}")
-        else:
-            for layer in layers:
-                out.append(f"{ts}{layer}")
+        layers = (
+            _render_elrc_word_layers(line, ruby_mode=ruby_mode, ruby_template=ruby_template)
+            if line.words
+            else _render_line_ruby_layers(line, ruby_mode=ruby_mode, ruby_template=ruby_template)
+        )
+        _append_lrc_layers(
+            out,
+            line,
+            layers,
+            layout=layout,
+            include_translation=include_translation,
+            trans_lang=trans_lang,
+            inline_separator=inline_separator,
+        )
     return "\n".join(out)
+
+
+def _resolve_ttml_line_end_ms(line: LyricLine, next_start: int | None, duration_ms: int | None) -> int:
+    if line.end_ms is not None and line.end_ms >= line.start_ms:
+        return line.end_ms
+    if line.words and line.words[-1].end_ms is not None and line.words[-1].end_ms >= line.start_ms:
+        return line.words[-1].end_ms
+    if next_start is not None and next_start > line.start_ms:
+        return next_start
+    if duration_ms is not None and duration_ms > line.start_ms:
+        return duration_ms
+    return line.start_ms + 5000
+
+
+def _render_ttml_word_spans(line: LyricLine, line_end_ms: int, *, ruby_mode: LyricsRubyMode) -> list[str]:
+    aligned = align_ruby_to_words(line.ruby, line.words)
+    parts: list[str] = []
+    for w_idx, (word, w_ruby) in enumerate(zip(line.words, aligned, strict=True)):
+        if word.end_ms is not None and word.end_ms >= word.start_ms:
+            w_end = word.end_ms
+        elif w_idx + 1 < len(line.words):
+            w_end = max(word.start_ms, line.words[w_idx + 1].start_ms)
+        else:
+            w_end = max(word.start_ms, line_end_ms)
+
+        if ruby_mode == "inline" and w_ruby:
+            w_content = _render_ttml_ruby_content(w_ruby)
+        elif ruby_mode == "reading_only" and w_ruby:
+            w_content = xml_escape(render_ruby_reading(w_ruby))
+        else:
+            w_content = xml_escape(word.text)
+
+        parts.append(
+            f"<span begin={xml_quoteattr(format_ttml_timestamp(word.start_ms))} "
+            f"end={xml_quoteattr(format_ttml_timestamp(w_end))}>{w_content}</span>"
+        )
+    return parts
+
+
+def _render_ttml_paragraph(
+    line: LyricLine,
+    next_start: int | None,
+    *,
+    include_translation: bool,
+    trans_lang: str,
+    ruby_mode: LyricsRubyMode,
+    duration_ms: int | None,
+) -> str:
+    end_ms = _resolve_ttml_line_end_ms(line, next_start, duration_ms)
+    begin_attr = xml_quoteattr(format_ttml_timestamp(line.start_ms))
+    end_attr = xml_quoteattr(format_ttml_timestamp(end_ms))
+
+    if line.words:
+        inner_parts = _render_ttml_word_spans(line, end_ms, ruby_mode=ruby_mode)
+    elif ruby_mode == "inline" and line.ruby:
+        inner_parts = [_render_ttml_ruby_content(line.ruby)]
+    elif ruby_mode == "reading_only" and line.ruby:
+        inner_parts = [xml_escape(render_ruby_reading(line.ruby))]
+    else:
+        inner_parts = [xml_escape(line.text)]
+
+    if ruby_mode == "separate_line" and line.ruby:
+        reading = render_ruby_reading(line.ruby)
+        if reading and reading != line.text:
+            inner_parts.append(f'<span ttm:role="x-roman">{xml_escape(reading)}</span>')
+
+    if include_translation:
+        t_lang, t_text = _pick_translation_pair(line.translations, trans_lang)
+        if t_text:
+            t_lang_attr = f" xml:lang={xml_quoteattr(t_lang)}" if t_lang and t_lang != "trans" else ""
+            inner_parts.append(f'<span ttm:role="x-translation"{t_lang_attr}>{xml_escape(t_text)}</span>')
+
+    return f"      <p begin={begin_attr} end={end_attr}>{''.join(inner_parts)}</p>"
 
 
 def compile_ttml(
@@ -277,10 +393,8 @@ def compile_ttml(
     if not doc.lines:
         return ""
 
-    has_words = any(bool(line.words) for line in doc.lines)
-    timing = "Word" if has_words else "Line"
+    timing = "Word" if any(line.words for line in doc.lines) else "Line"
     lang_attr = f" xml:lang={xml_quoteattr(doc.lang.strip())}" if doc.lang.strip() else ""
-
     lines_out: list[str] = [
         '<?xml version="1.0" encoding="utf-8"?>',
         (
@@ -293,63 +407,18 @@ def compile_ttml(
         "  <body>",
         "    <div>",
     ]
-
     for idx, line in enumerate(doc.lines):
         next_start = doc.lines[idx + 1].start_ms if idx + 1 < len(doc.lines) else None
-        if line.end_ms is not None and line.end_ms >= line.start_ms:
-            end_ms = line.end_ms
-        elif line.words and line.words[-1].end_ms is not None and line.words[-1].end_ms >= line.start_ms:
-            end_ms = line.words[-1].end_ms
-        elif next_start is not None and next_start > line.start_ms:
-            end_ms = next_start
-        elif duration_ms is not None and duration_ms > line.start_ms:
-            end_ms = duration_ms
-        else:
-            end_ms = line.start_ms + 5000
-
-        begin_attr = xml_quoteattr(format_ttml_timestamp(line.start_ms))
-        end_attr = xml_quoteattr(format_ttml_timestamp(end_ms))
-
-        inner_parts: list[str] = []
-        if line.words:
-            aligned = align_ruby_to_words(line.ruby, line.words)
-            for w_idx, (word, w_ruby) in enumerate(zip(line.words, aligned, strict=True)):
-                if word.end_ms is not None and word.end_ms >= word.start_ms:
-                    w_end = word.end_ms
-                elif w_idx + 1 < len(line.words):
-                    w_end = max(word.start_ms, line.words[w_idx + 1].start_ms)
-                else:
-                    w_end = max(word.start_ms, end_ms)
-                if ruby_mode == "inline" and w_ruby:
-                    w_content = _render_ttml_ruby_content(w_ruby)
-                elif ruby_mode == "reading_only" and w_ruby:
-                    w_content = xml_escape(render_ruby_reading(w_ruby))
-                else:
-                    w_content = xml_escape(word.text)
-                inner_parts.append(
-                    f"<span begin={xml_quoteattr(format_ttml_timestamp(word.start_ms))} "
-                    f"end={xml_quoteattr(format_ttml_timestamp(w_end))}>{w_content}</span>"
-                )
-        elif ruby_mode == "inline" and line.ruby:
-            inner_parts.append(_render_ttml_ruby_content(line.ruby))
-        elif ruby_mode == "reading_only" and line.ruby:
-            inner_parts.append(xml_escape(render_ruby_reading(line.ruby)))
-        else:
-            inner_parts.append(xml_escape(line.text))
-
-        if ruby_mode == "separate_line" and line.ruby:
-            reading = render_ruby_reading(line.ruby)
-            if reading and reading != line.text:
-                inner_parts.append(f'<span ttm:role="x-roman">{xml_escape(reading)}</span>')
-
-        if include_translation:
-            t_lang, t_text = _pick_translation_pair(line.translations, trans_lang)
-            if t_text:
-                t_lang_attr = f" xml:lang={xml_quoteattr(t_lang)}" if t_lang and t_lang != "trans" else ""
-                inner_parts.append(f'<span ttm:role="x-translation"{t_lang_attr}>{xml_escape(t_text)}</span>')
-
-        lines_out.append(f"      <p begin={begin_attr} end={end_attr}>{''.join(inner_parts)}</p>")
-
+        lines_out.append(
+            _render_ttml_paragraph(
+                line,
+                next_start,
+                include_translation=include_translation,
+                trans_lang=trans_lang,
+                ruby_mode=ruby_mode,
+                duration_ms=duration_ms,
+            )
+        )
     lines_out.extend(["    </div>", "  </body>", "</tt>"])
     return "\n".join(lines_out)
 
@@ -412,32 +481,51 @@ def compile_lrc(
 
     out: list[str] = []
     for line in doc.lines:
-        ts = format_timestamp(line.start_ms)
-        layers: list[str]
-        if ruby_mode == "inline" and line.ruby:
-            layers = [render_ruby_inline(line.ruby, template=ruby_template)]
-        elif ruby_mode == "reading_only" and line.ruby:
-            layers = [render_ruby_reading(line.ruby)]
-        elif ruby_mode == "separate_line":
-            layers = [line.text]
-            if line.ruby:
-                reading = render_ruby_reading(line.ruby)
-                if reading and reading != line.text:
-                    layers.append(reading)
-        else:
-            layers = [line.text]
-
-        if include_translation:
-            trans = _pick_translation(line.translations, trans_lang)
-            if trans:
-                layers.append(trans)
-
-        if layout == "inline":
-            out.append(f"{ts}{inline_separator.join(layers)}")
-        else:
-            for layer in layers:
-                out.append(f"{ts}{layer}")
+        layers = _render_line_ruby_layers(line, ruby_mode=ruby_mode, ruby_template=ruby_template)
+        _append_lrc_layers(
+            out,
+            line,
+            layers,
+            layout=layout,
+            include_translation=include_translation,
+            trans_lang=trans_lang,
+            inline_separator=inline_separator,
+        )
     return "\n".join(out)
+
+
+def _merge_plain_translations(
+    primary_lrc: str,
+    active_translations: dict[str, str],
+    lang: str,
+    origin: str,
+) -> LyricsDocument:
+    plain_lines = [ln.strip() for ln in primary_lrc.splitlines() if ln.strip()]
+    lines = [LyricLine(start_ms=0, text=ln) for ln in plain_lines]
+    for t_lang, t_text in active_translations.items():
+        t_plain = [ln.strip() for ln in t_text.splitlines() if ln.strip()]
+        if len(t_plain) == len(lines):
+            for line, t_val in zip(lines, t_plain, strict=True):
+                line.translations[t_lang] = t_val
+    return LyricsDocument(lang=lang, origin=origin, lines=lines)
+
+
+def _find_nearest_line_index(
+    lines: list[LyricLine],
+    target_ts: int,
+    used_indices: set[int],
+    tolerance_ms: int,
+) -> int | None:
+    best_idx: int | None = None
+    best_diff = tolerance_ms + 1
+    for idx, line in enumerate(lines):
+        if idx in used_indices:
+            continue
+        diff = abs(line.start_ms - target_ts)
+        if diff <= tolerance_ms and diff < best_diff:
+            best_diff = diff
+            best_idx = idx
+    return best_idx
 
 
 def merge_lrc_translations(
@@ -458,14 +546,7 @@ def merge_lrc_translations(
 
     primary_entries = parse_lrc_entries(primary_lrc)
     if not primary_entries:
-        plain_lines = [ln.strip() for ln in primary_lrc.splitlines() if ln.strip()]
-        lines = [LyricLine(start_ms=0, text=ln) for ln in plain_lines]
-        for t_lang, t_text in active_translations.items():
-            t_plain = [ln.strip() for ln in t_text.splitlines() if ln.strip()]
-            if len(t_plain) == len(lines):
-                for line, t_val in zip(lines, t_plain, strict=True):
-                    line.translations[t_lang] = t_val
-        return LyricsDocument(lang=lang, origin=origin, lines=lines)
+        return _merge_plain_translations(primary_lrc, active_translations, lang, origin)
 
     lines = [LyricLine(start_ms=ts, text=txt) for ts, txt in primary_entries]
     for t_lang, t_text in active_translations.items():
@@ -474,15 +555,7 @@ def merge_lrc_translations(
             continue
         used_indices: set[int] = set()
         for t_ts, t_content in t_entries:
-            best_idx: int | None = None
-            best_diff = tolerance_ms + 1
-            for idx, line in enumerate(lines):
-                if idx in used_indices:
-                    continue
-                diff = abs(line.start_ms - t_ts)
-                if diff <= tolerance_ms and diff < best_diff:
-                    best_diff = diff
-                    best_idx = idx
+            best_idx = _find_nearest_line_index(lines, t_ts, used_indices, tolerance_ms)
             if best_idx is not None:
                 lines[best_idx].translations[t_lang] = t_content
                 used_indices.add(best_idx)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from mutagen.flac import FLAC, Picture, VCFLACDict
 from mutagen.id3 import (
@@ -140,6 +140,206 @@ def _effective_artists(meta: TrackMeta, profile: ExportProfile) -> list[str]:
     return dedupe_strings(meta.artists)
 
 
+def _populate_audio_info(raw: RawAudioMetadata, info: object | None) -> None:
+    if not info:
+        return
+    length = getattr(info, "length", None)
+    if length:
+        raw.duration_ms = int(length * 1000)
+    raw.bitrate = int(val) if (val := getattr(info, "bitrate", None)) else None
+    raw.sample_rate = int(val) if (val := getattr(info, "sample_rate", None)) else None
+
+
+def _id3_first_text(tags: ID3, key: str) -> str:
+    frame = tags.get(key)
+    if frame is None or not getattr(frame, "text", None):
+        return ""
+    return str(frame.text[0]).strip()
+
+
+def _id3_multi_text(tags: ID3, *keys: str) -> list[str]:
+    for key in keys:
+        frame = tags.get(key)
+        if frame is not None and getattr(frame, "text", None):
+            values: list[str] = []
+            for val in frame.text:
+                values.extend(split_multi_value(str(val)))
+            return dedupe_strings(values)
+    return []
+
+
+def _id3_first_frame_by_prefix(tags: ID3, prefix: str) -> Any:
+    for key in tags:
+        if key.startswith(prefix):
+            return tags[key]
+    return None
+
+
+def _clear_id3_tags(tags: ID3) -> None:
+    for prefix in (
+        "TIT2",
+        "TPE1",
+        "TPE2",
+        "TCOM",
+        "TALB",
+        "TRCK",
+        "TPOS",
+        "TDRC",
+        "TCON",
+        "COMM",
+        "USLT",
+        "SYLT",
+        "APIC",
+    ):
+        tags.delall(prefix)
+    for desc in (
+        "ARTISTS",
+        "ALBUMARTISTS",
+        "REPLAYGAIN_TRACK_GAIN",
+        "REPLAYGAIN_TRACK_PEAK",
+        "REPLAYGAIN_REFERENCE_LOUDNESS",
+        "REPLAYGAIN_ALBUM_GAIN",
+        "REPLAYGAIN_ALBUM_PEAK",
+    ):
+        tags.delall(f"TXXX:{desc}")
+
+
+def _write_id3_replaygain(tags: ID3, loudness: LoudnessInfo) -> None:
+    tags.add(TXXX(encoding=3, desc="REPLAYGAIN_TRACK_GAIN", text=[f"{loudness.track_gain_db:+.2f} dB"]))
+    tags.add(TXXX(encoding=3, desc="REPLAYGAIN_TRACK_PEAK", text=[f"{loudness.track_peak_linear:.6f}"]))
+    tags.add(
+        TXXX(
+            encoding=3,
+            desc="REPLAYGAIN_REFERENCE_LOUDNESS",
+            text=[f"{loudness.reference_lufs:.2f} LUFS"],
+        )
+    )
+
+
+def _vc_first_text(vc: VCFLACDict, *keys: str) -> str:
+    for key in keys:
+        vals = vc.get(key)
+        if vals:
+            return str(vals[0]).strip()
+    return ""
+
+
+def _vc_multi_text(vc: VCFLACDict, *keys: str) -> list[str]:
+    for key in keys:
+        vals = vc.get(key)
+        if vals:
+            items: list[str] = []
+            for val in vals:
+                items.extend(split_multi_value(str(val)))
+            return dedupe_strings(items)
+    return []
+
+
+def _clear_flac_tags(vc: VCFLACDict) -> None:
+    for key in (
+        "title",
+        "artist",
+        "artists",
+        "albumartist",
+        "albumartists",
+        "composer",
+        "album",
+        "tracknumber",
+        "tracktotal",
+        "discnumber",
+        "disctotal",
+        "date",
+        "genre",
+        "comment",
+        "lyrics",
+        "unsyncedlyrics",
+        "replaygain_track_gain",
+        "replaygain_track_peak",
+        "replaygain_reference_loudness",
+        "replaygain_album_gain",
+        "replaygain_album_peak",
+    ):
+        if key in vc:
+            del vc[key]
+
+
+def _write_flac_replaygain(vc: VCFLACDict, loudness: LoudnessInfo) -> None:
+    vc["replaygain_track_gain"] = [f"{loudness.track_gain_db:+.2f} dB"]
+    vc["replaygain_track_peak"] = [f"{loudness.track_peak_linear:.6f}"]
+    vc["replaygain_reference_loudness"] = [f"{loudness.reference_lufs:.2f} LUFS"]
+
+
+def _set_flac_cover(audio: FLAC, cover_bytes: bytes | None) -> None:
+    audio.clear_pictures()
+    if not cover_bytes:
+        return
+    pic = Picture()
+    pic.type = 3
+    pic.mime = _detect_mime(cover_bytes)
+    pic.desc = "Cover"
+    pic.data = cover_bytes
+    audio.add_picture(pic)
+
+
+def _resolved_tag_fields(meta: TrackMeta, profile: ExportProfile) -> tuple[list[str], str, list[str]]:
+    artists_eff = _effective_artists(meta, profile)
+    album_val = meta.album.strip() or meta.title
+    album_artists = dedupe_strings(meta.album_artists) or (artists_eff[:1] if artists_eff else [])
+    return artists_eff, album_val, album_artists
+
+
+def _write_id3_core_tags(tags: ID3, meta: TrackMeta, profile: ExportProfile) -> None:
+    artists_eff, album_val, album_artists = _resolved_tag_fields(meta, profile)
+    tags.add(TIT2(encoding=3, text=[meta.title]))
+    tags.add(TALB(encoding=3, text=[album_val]))
+    if artists_eff:
+        tags.add(TPE1(encoding=3, text=artists_eff))
+        tags.add(TXXX(encoding=3, desc="ARTISTS", text=artists_eff))
+    if album_artists:
+        tags.add(TPE2(encoding=3, text=album_artists))
+        tags.add(TXXX(encoding=3, desc="ALBUMARTISTS", text=album_artists))
+    if meta.composers:
+        tags.add(TCOM(encoding=3, text=dedupe_strings(meta.composers)))
+    if trck := _format_int_pair(meta.track_number, meta.track_total):
+        tags.add(TRCK(encoding=3, text=[trck]))
+    if tpos := _format_int_pair(meta.disc_number, meta.disc_total):
+        tags.add(TPOS(encoding=3, text=[tpos]))
+    if meta.year:
+        tags.add(TDRC(encoding=3, text=[meta.year]))
+    if meta.genres:
+        tags.add(TCON(encoding=3, text=dedupe_strings(meta.genres)))
+    if comment := meta.comment.strip():
+        tags.add(COMM(encoding=3, lang="eng", desc="", text=[comment]))
+
+
+def _write_flac_core_tags(vc: VCFLACDict, meta: TrackMeta, profile: ExportProfile) -> None:
+    artists_eff, album_val, album_artists = _resolved_tag_fields(meta, profile)
+    vc["title"] = [meta.title]
+    vc["album"] = [album_val]
+    if artists_eff:
+        vc["artist"] = artists_eff
+        vc["artists"] = artists_eff
+    if album_artists:
+        vc["albumartist"] = album_artists
+        vc["albumartists"] = album_artists
+    if meta.composers:
+        vc["composer"] = dedupe_strings(meta.composers)
+    for key, num in (
+        ("tracknumber", meta.track_number),
+        ("tracktotal", meta.track_total),
+        ("discnumber", meta.disc_number),
+        ("disctotal", meta.disc_total),
+    ):
+        if num is not None:
+            vc[key] = [str(num)]
+    if meta.year:
+        vc["date"] = [meta.year]
+    if meta.genres:
+        vc["genre"] = dedupe_strings(meta.genres)
+    if comment := meta.comment.strip():
+        vc["comment"] = [comment]
+
+
 class MP3FormatHandler:
     format_name = "mp3"
     extensions: tuple[str, ...] = (".mp3",)
@@ -147,68 +347,35 @@ class MP3FormatHandler:
     def read_metadata(self, path: Path) -> RawAudioMetadata:
         audio = MP3(str(path))
         raw = RawAudioMetadata()
-        if audio.info:
-            if audio.info.length:
-                raw.duration_ms = int(audio.info.length * 1000)
-            raw.bitrate = int(value) if (value := getattr(audio.info, "bitrate", None)) else None
-            raw.sample_rate = int(value) if (value := getattr(audio.info, "sample_rate", None)) else None
+        _populate_audio_info(raw, audio.info)
 
         tags = audio.tags
         if not tags:
             return raw
 
-        if "TIT2" in tags and tags["TIT2"].text:
-            raw.title = str(tags["TIT2"].text[0]).strip()
+        raw.title = _id3_first_text(tags, "TIT2")
+        raw.artists = _id3_multi_text(tags, "TXXX:ARTISTS", "TPE1")
+        raw.composers = _id3_multi_text(tags, "TCOM")
+        raw.album = _id3_first_text(tags, "TALB")
+        raw.album_artists = _id3_multi_text(tags, "TPE2")
+        raw.genres = _id3_multi_text(tags, "TCON")
 
-        artists: list[str] = []
-        if "TXXX:ARTISTS" in tags and tags["TXXX:ARTISTS"].text:
-            for val in tags["TXXX:ARTISTS"].text:
-                artists.extend(split_multi_value(str(val)))
-        elif "TPE1" in tags and tags["TPE1"].text:
-            for val in tags["TPE1"].text:
-                artists.extend(split_multi_value(str(val)))
-        raw.artists = dedupe_strings(artists)
+        if trck := _id3_first_text(tags, "TRCK"):
+            raw.track_number, raw.track_total = _parse_int_pair(trck)
+        if tpos := _id3_first_text(tags, "TPOS"):
+            raw.disc_number, raw.disc_total = _parse_int_pair(tpos)
+        if tdrc := _id3_first_text(tags, "TDRC"):
+            raw.year = tdrc[:4]
 
-        if "TCOM" in tags and tags["TCOM"].text:
-            comps: list[str] = []
-            for val in tags["TCOM"].text:
-                comps.extend(split_multi_value(str(val)))
-            raw.composers = dedupe_strings(comps)
-
-        if "TALB" in tags and tags["TALB"].text:
-            raw.album = str(tags["TALB"].text[0]).strip()
-
-        if "TPE2" in tags and tags["TPE2"].text:
-            aa: list[str] = []
-            for val in tags["TPE2"].text:
-                aa.extend(split_multi_value(str(val)))
-            raw.album_artists = dedupe_strings(aa)
-
-        if "TRCK" in tags and tags["TRCK"].text:
-            raw.track_number, raw.track_total = _parse_int_pair(str(tags["TRCK"].text[0]))
-        if "TPOS" in tags and tags["TPOS"].text:
-            raw.disc_number, raw.disc_total = _parse_int_pair(str(tags["TPOS"].text[0]))
-        if "TDRC" in tags and tags["TDRC"].text:
-            raw.year = str(tags["TDRC"].text[0]).strip()[:4]
-
-        if "TCON" in tags and tags["TCON"].text:
-            genres: list[str] = []
-            for val in tags["TCON"].text:
-                genres.extend(split_multi_value(str(val)))
-            raw.genres = dedupe_strings(genres)
-
-        for key in tags:
-            if key.startswith("COMM") and tags[key].text:
-                raw.comment = str(tags[key].text[0]).strip()
-                break
-        for key in tags:
-            if key.startswith("APIC"):
-                raw.cover_bytes = bytes(tags[key].data)
-                break
-        for key in tags:
-            if key.startswith("USLT") and getattr(tags[key], "text", ""):
-                raw.embedded_lyrics = str(tags[key].text)
-                break
+        comm = _id3_first_frame_by_prefix(tags, "COMM")
+        if comm is not None and getattr(comm, "text", None):
+            raw.comment = str(comm.text[0]).strip()
+        apic = _id3_first_frame_by_prefix(tags, "APIC")
+        if apic is not None:
+            raw.cover_bytes = bytes(getattr(apic, "data", b""))
+        uslt = _id3_first_frame_by_prefix(tags, "USLT")
+        if uslt is not None and getattr(uslt, "text", ""):
+            raw.embedded_lyrics = str(uslt.text)
         return raw
 
     def write_metadata(
@@ -226,77 +393,14 @@ class MP3FormatHandler:
         except ID3NoHeaderError:
             tags = ID3()
 
-        for prefix in (
-            "TIT2",
-            "TPE1",
-            "TPE2",
-            "TCOM",
-            "TALB",
-            "TRCK",
-            "TPOS",
-            "TDRC",
-            "TCON",
-            "COMM",
-            "USLT",
-            "SYLT",
-            "APIC",
-        ):
-            tags.delall(prefix)
-        for desc in (
-            "ARTISTS",
-            "ALBUMARTISTS",
-            "REPLAYGAIN_TRACK_GAIN",
-            "REPLAYGAIN_TRACK_PEAK",
-            "REPLAYGAIN_REFERENCE_LOUDNESS",
-            "REPLAYGAIN_ALBUM_GAIN",
-            "REPLAYGAIN_ALBUM_PEAK",
-        ):
-            tags.delall(f"TXXX:{desc}")
-
-        artists_eff = _effective_artists(meta, profile)
-        album_val = meta.album.strip() or meta.title
-        album_artists = dedupe_strings(meta.album_artists) or (artists_eff[:1] if artists_eff else [])
-
-        tags.add(TIT2(encoding=3, text=[meta.title]))
-        if artists_eff:
-            tags.add(TPE1(encoding=3, text=artists_eff))
-            tags.add(TXXX(encoding=3, desc="ARTISTS", text=artists_eff))
-        if album_artists:
-            tags.add(TPE2(encoding=3, text=album_artists))
-            tags.add(TXXX(encoding=3, desc="ALBUMARTISTS", text=album_artists))
-        if meta.composers:
-            tags.add(TCOM(encoding=3, text=dedupe_strings(meta.composers)))
-        tags.add(TALB(encoding=3, text=[album_val]))
-        trck = _format_int_pair(meta.track_number, meta.track_total)
-        if trck:
-            tags.add(TRCK(encoding=3, text=[trck]))
-        tpos = _format_int_pair(meta.disc_number, meta.disc_total)
-        if tpos:
-            tags.add(TPOS(encoding=3, text=[tpos]))
-        if meta.year:
-            tags.add(TDRC(encoding=3, text=[meta.year]))
-        if meta.genres:
-            tags.add(TCON(encoding=3, text=dedupe_strings(meta.genres)))
-        if meta.comment.strip():
-            tags.add(COMM(encoding=3, lang="eng", desc="", text=[meta.comment.strip()]))
+        _clear_id3_tags(tags)
+        _write_id3_core_tags(tags, meta, profile)
         if cover_bytes:
             tags.add(APIC(encoding=3, mime=_detect_mime(cover_bytes), type=3, desc="Cover", data=cover_bytes))
         if lyrics_text and lyrics_text.strip() and profile.lyrics_mode in ("embed", "both"):
             tags.add(USLT(encoding=3, lang=_iso639_2_lang(lyrics_lang), desc="", text=lyrics_text))
         if loudness is not None and profile.loudness == "replaygain":
-            tags.add(
-                TXXX(encoding=3, desc="REPLAYGAIN_TRACK_GAIN", text=[f"{loudness.track_gain_db:+.2f} dB"])
-            )
-            tags.add(
-                TXXX(encoding=3, desc="REPLAYGAIN_TRACK_PEAK", text=[f"{loudness.track_peak_linear:.6f}"])
-            )
-            tags.add(
-                TXXX(
-                    encoding=3,
-                    desc="REPLAYGAIN_REFERENCE_LOUDNESS",
-                    text=[f"{loudness.reference_lufs:.2f} LUFS"],
-                )
-            )
+            _write_id3_replaygain(tags, loudness)
 
         tags.save(str(path), v2_version=4)
 
@@ -308,58 +412,29 @@ class FLACFormatHandler:
     def read_metadata(self, path: Path) -> RawAudioMetadata:
         audio = FLAC(str(path))
         raw = RawAudioMetadata()
-        if audio.info:
-            if audio.info.length:
-                raw.duration_ms = int(audio.info.length * 1000)
-            raw.bitrate = int(value) if (value := getattr(audio.info, "bitrate", None)) else None
-            raw.sample_rate = int(value) if (value := getattr(audio.info, "sample_rate", None)) else None
+        _populate_audio_info(raw, audio.info)
 
         if isinstance(audio.tags, VCFLACDict):
-            if "title" in audio.tags and audio.tags["title"]:
-                raw.title = str(audio.tags["title"][0]).strip()
-            artists_list: list[str] = []
-            for val in audio.tags.get("artists") or audio.tags.get("artist") or []:
-                artists_list.extend(split_multi_value(str(val)))
-            raw.artists = dedupe_strings(artists_list)
+            vc = audio.tags
+            raw.title = _vc_first_text(vc, "title")
+            raw.artists = _vc_multi_text(vc, "artists", "artist")
+            raw.composers = _vc_multi_text(vc, "composer")
+            raw.album = _vc_first_text(vc, "album")
+            raw.album_artists = _vc_multi_text(vc, "albumartists", "albumartist")
+            raw.genres = _vc_multi_text(vc, "genre")
+            raw.comment = _vc_first_text(vc, "comment")
+            raw.year = _vc_first_text(vc, "date")[:4]
 
-            comp_list: list[str] = []
-            for val in audio.tags.get("composer") or []:
-                comp_list.extend(split_multi_value(str(val)))
-            raw.composers = dedupe_strings(comp_list)
+            if trk := _vc_first_text(vc, "tracknumber"):
+                raw.track_number, raw.track_total = _parse_int_pair(trk)
+            if trk_tot := _vc_first_text(vc, "tracktotal"):
+                raw.track_total = _parse_optional_int(trk_tot) or raw.track_total
+            if dsc := _vc_first_text(vc, "discnumber"):
+                raw.disc_number, raw.disc_total = _parse_int_pair(dsc)
+            if dsc_tot := _vc_first_text(vc, "disctotal"):
+                raw.disc_total = _parse_optional_int(dsc_tot) or raw.disc_total
 
-            if "album" in audio.tags and audio.tags["album"]:
-                raw.album = str(audio.tags["album"][0]).strip()
-
-            aa_list: list[str] = []
-            for val in audio.tags.get("albumartists") or audio.tags.get("albumartist") or []:
-                aa_list.extend(split_multi_value(str(val)))
-            raw.album_artists = dedupe_strings(aa_list)
-
-            if "tracknumber" in audio.tags and audio.tags["tracknumber"]:
-                tn, tt = _parse_int_pair(str(audio.tags["tracknumber"][0]))
-                raw.track_number = tn
-                raw.track_total = tt
-            if "tracktotal" in audio.tags and audio.tags["tracktotal"]:
-                raw.track_total = _parse_optional_int(str(audio.tags["tracktotal"][0])) or raw.track_total
-            if "discnumber" in audio.tags and audio.tags["discnumber"]:
-                dn, dt = _parse_int_pair(str(audio.tags["discnumber"][0]))
-                raw.disc_number = dn
-                raw.disc_total = dt
-            if "disctotal" in audio.tags and audio.tags["disctotal"]:
-                raw.disc_total = _parse_optional_int(str(audio.tags["disctotal"][0])) or raw.disc_total
-
-            if "date" in audio.tags and audio.tags["date"]:
-                raw.year = str(audio.tags["date"][0]).strip()[:4]
-
-            g_list: list[str] = []
-            for val in audio.tags.get("genre") or []:
-                g_list.extend(split_multi_value(str(val)))
-            raw.genres = dedupe_strings(g_list)
-
-            if "comment" in audio.tags and audio.tags["comment"]:
-                raw.comment = str(audio.tags["comment"][0]).strip()
-
-            lyr = audio.tags.get("lyrics") or audio.tags.get("unsyncedlyrics") or []
+            lyr = vc.get("lyrics") or vc.get("unsyncedlyrics") or []
             if lyr:
                 raw.embedded_lyrics = str(lyr[0])
 
@@ -383,76 +458,15 @@ class FLACFormatHandler:
         if not isinstance(audio.tags, VCFLACDict):
             raise ValueError("Expected FLAC Vorbis comments")
 
-        for key in (
-            "title",
-            "artist",
-            "artists",
-            "albumartist",
-            "albumartists",
-            "composer",
-            "album",
-            "tracknumber",
-            "tracktotal",
-            "discnumber",
-            "disctotal",
-            "date",
-            "genre",
-            "comment",
-            "lyrics",
-            "unsyncedlyrics",
-            "replaygain_track_gain",
-            "replaygain_track_peak",
-            "replaygain_reference_loudness",
-            "replaygain_album_gain",
-            "replaygain_album_peak",
-        ):
-            if key in audio.tags:
-                del audio.tags[key]
-
-        artists_eff = _effective_artists(meta, profile)
-        album_val = meta.album.strip() or meta.title
-        album_artists = dedupe_strings(meta.album_artists) or (artists_eff[:1] if artists_eff else [])
-
-        audio.tags["title"] = [meta.title]
-        if artists_eff:
-            audio.tags["artist"] = artists_eff
-            audio.tags["artists"] = artists_eff
-        if album_artists:
-            audio.tags["albumartist"] = album_artists
-            audio.tags["albumartists"] = album_artists
-        if meta.composers:
-            audio.tags["composer"] = dedupe_strings(meta.composers)
-        audio.tags["album"] = [album_val]
-        if meta.track_number is not None:
-            audio.tags["tracknumber"] = [str(meta.track_number)]
-        if meta.track_total is not None:
-            audio.tags["tracktotal"] = [str(meta.track_total)]
-        if meta.disc_number is not None:
-            audio.tags["discnumber"] = [str(meta.disc_number)]
-        if meta.disc_total is not None:
-            audio.tags["disctotal"] = [str(meta.disc_total)]
-        if meta.year:
-            audio.tags["date"] = [meta.year]
-        if meta.genres:
-            audio.tags["genre"] = dedupe_strings(meta.genres)
-        if meta.comment.strip():
-            audio.tags["comment"] = [meta.comment.strip()]
+        vc = audio.tags
+        _clear_flac_tags(vc)
+        _write_flac_core_tags(vc, meta, profile)
         if lyrics_text and lyrics_text.strip() and profile.lyrics_mode in ("embed", "both"):
-            audio.tags["lyrics"] = [lyrics_text]
+            vc["lyrics"] = [lyrics_text]
         if loudness is not None and profile.loudness == "replaygain":
-            audio.tags["replaygain_track_gain"] = [f"{loudness.track_gain_db:+.2f} dB"]
-            audio.tags["replaygain_track_peak"] = [f"{loudness.track_peak_linear:.6f}"]
-            audio.tags["replaygain_reference_loudness"] = [f"{loudness.reference_lufs:.2f} LUFS"]
+            _write_flac_replaygain(vc, loudness)
 
-        audio.clear_pictures()
-        if cover_bytes:
-            pic = Picture()
-            pic.type = 3
-            pic.mime = _detect_mime(cover_bytes)
-            pic.desc = "Cover"
-            pic.data = cover_bytes
-            audio.add_picture(pic)
-
+        _set_flac_cover(audio, cover_bytes)
         audio.save()
 
 

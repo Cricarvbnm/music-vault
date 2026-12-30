@@ -153,6 +153,167 @@ def scan_source(
         return _scan_source_locked(workspace, source_id, progress_cb=progress_cb)
 
 
+def _index_workspace_tracks(
+    workspace: Workspace,
+    source_id: str,
+) -> tuple[dict[str, TrackMeta], dict[str, list[TrackMeta]]]:
+    all_tracks: list[TrackMeta] = []
+    for tid in workspace.list_track_ids():
+        try:
+            all_tracks.append(workspace.load_track_meta(tid))
+        except Exception:
+            continue
+
+    by_rel_in_source, removed_ids = _dedupe_source_rel_paths(workspace, source_id, all_tracks)
+    by_sha: dict[str, list[TrackMeta]] = {}
+    for meta in all_tracks:
+        if meta.track_id not in removed_ids:
+            by_sha.setdefault(meta.source.fast_sha256, []).append(meta)
+    return by_rel_in_source, by_sha
+
+
+def _find_relink_target(
+    by_sha: dict[str, list[TrackMeta]],
+    fast_sha: str,
+    source_id: str,
+    matched_track_ids: set[str],
+) -> TrackMeta | None:
+    for cand in by_sha.get(fast_sha, []):
+        if cand.track_id in matched_track_ids:
+            continue
+        if cand.source.source_id == source_id or cand.source.missing:
+            return cand
+    return None
+
+
+def _import_initial_lyrics(
+    workspace: Workspace,
+    track_id: str,
+    file_path: Path,
+    embedded_lyrics: str,
+) -> bool:
+    sibling_lrc = file_path.with_suffix(".lrc")
+    if sibling_lrc.is_file():
+        doc = parse_lrc(read_text_with_fallback(sibling_lrc), origin=f"lrc:{sibling_lrc.name}")
+        if doc.lines:
+            workspace.save_lyrics(track_id, doc, update_cache=False)
+            return True
+    elif embedded_lyrics and embedded_lyrics.strip():
+        doc = parse_lrc(embedded_lyrics, origin="embedded")
+        if doc.lines:
+            workspace.save_lyrics(track_id, doc, update_cache=False)
+            return True
+    return False
+
+
+def _ingest_new_track(
+    workspace: Workspace,
+    source_id: str,
+    file_path: Path,
+    rel_path: str,
+    fast_sha: str,
+) -> tuple[TrackMeta | None, bool]:
+    handler = get_handler_by_ext(file_path.suffix.lower())
+    if handler is None:
+        return None, False
+
+    raw = handler.read_metadata(file_path)
+    fallback_title, fallback_artists = _parse_filename_fallback(file_path.stem)
+    cover_hash = workspace.store_cover(raw.cover_bytes) if raw.cover_bytes else None
+
+    track_id = generate_id("trk")
+    meta = TrackMeta(
+        track_id=track_id,
+        title=raw.title or fallback_title,
+        artists=raw.artists or fallback_artists,
+        composers=raw.composers,
+        album=raw.album,
+        album_artists=raw.album_artists,
+        track_number=raw.track_number,
+        track_total=raw.track_total,
+        disc_number=raw.disc_number,
+        disc_total=raw.disc_total,
+        year=raw.year,
+        genres=raw.genres,
+        comment=raw.comment,
+        cover_hash=cover_hash,
+        source=TrackSourceRef(
+            source_id=source_id,
+            rel_path=rel_path,
+            format=handler.format_name,
+            size_bytes=file_path.stat().st_size,
+            fast_sha256=fast_sha,
+            duration_ms=raw.duration_ms,
+            bitrate=raw.bitrate,
+            sample_rate=raw.sample_rate,
+            missing=False,
+        ),
+    )
+    workspace.save_track_meta(meta, update_cache=False)
+    lyrics_imported = _import_initial_lyrics(workspace, track_id, file_path, raw.embedded_lyrics)
+    return meta, lyrics_imported
+
+
+def _reconcile_scanned_file(
+    workspace: Workspace,
+    *,
+    source_id: str,
+    file_path: Path,
+    rel_path: str,
+    by_rel_in_source: dict[str, TrackMeta],
+    by_sha: dict[str, list[TrackMeta]],
+    matched_track_ids: set[str],
+    result: ScanResult,
+) -> None:
+    fast_sha = compute_fast_sha256(file_path)
+    existing = by_rel_in_source.get(rel_path)
+
+    if existing is not None and existing.source.fast_sha256 == fast_sha:
+        matched_track_ids.add(existing.track_id)
+        if existing.source.missing:
+            existing.source.missing = False
+            workspace.save_track_meta(existing, update_cache=False)
+            result.relinked += 1
+        else:
+            result.unchanged += 1
+        return
+
+    relink_target = _find_relink_target(by_sha, fast_sha, source_id, matched_track_ids)
+    if relink_target is not None:
+        relink_target.source.source_id = source_id
+        relink_target.source.rel_path = rel_path
+        relink_target.source.size_bytes = file_path.stat().st_size
+        relink_target.source.missing = False
+        workspace.save_track_meta(relink_target, update_cache=False)
+        matched_track_ids.add(relink_target.track_id)
+        result.relinked += 1
+        return
+
+    meta, lyrics_imported = _ingest_new_track(workspace, source_id, file_path, rel_path, fast_sha)
+    if meta is None:
+        return
+    by_sha.setdefault(fast_sha, []).append(meta)
+    matched_track_ids.add(meta.track_id)
+    result.added += 1
+    if lyrics_imported:
+        result.lyrics_imported += 1
+
+
+def _mark_missing_tracks(
+    workspace: Workspace,
+    by_rel_in_source: dict[str, TrackMeta],
+    matched_track_ids: set[str],
+) -> int:
+    missing = 0
+    for meta in by_rel_in_source.values():
+        if meta.track_id not in matched_track_ids:
+            if not meta.source.missing:
+                meta.source.missing = True
+                workspace.save_track_meta(meta, update_cache=False)
+            missing += 1
+    return missing
+
+
 def _scan_source_locked(
     workspace: Workspace,
     source_id: str,
@@ -172,21 +333,7 @@ def _scan_source_locked(
     iterator = root.rglob("*") if source.recursive else root.iterdir()
     files = sorted(f for f in iterator if f.is_file() and f.suffix.lower() in exts)
 
-    # Index existing workspace records and collapse any exact (source_id, rel_path) duplicates
-    all_tracks: list[TrackMeta] = []
-    for tid in workspace.list_track_ids():
-        try:
-            all_tracks.append(workspace.load_track_meta(tid))
-        except Exception:
-            continue
-
-    by_rel_in_source, removed_ids = _dedupe_source_rel_paths(workspace, source.id, all_tracks)
-    by_sha: dict[str, list[TrackMeta]] = {}
-    for meta in all_tracks:
-        if meta.track_id in removed_ids:
-            continue
-        by_sha.setdefault(meta.source.fast_sha256, []).append(meta)
-
+    by_rel_in_source, by_sha = _index_workspace_tracks(workspace, source.id)
     matched_track_ids: set[str] = set()
     total = len(files)
 
@@ -195,102 +342,20 @@ def _scan_source_locked(
         if progress_cb:
             progress_cb(idx, total, rel_path)
         try:
-            fast_sha = compute_fast_sha256(f)
-            existing = by_rel_in_source.get(rel_path)
-
-            if existing is not None and existing.source.fast_sha256 == fast_sha:
-                matched_track_ids.add(existing.track_id)
-                if existing.source.missing:
-                    existing.source.missing = False
-                    workspace.save_track_meta(existing, update_cache=False)
-                    result.relinked += 1
-                else:
-                    result.unchanged += 1
-                continue
-
-            # Relink renamed/moved file by content fingerprint without overwriting user edits
-            relink_target: TrackMeta | None = None
-            for cand in by_sha.get(fast_sha, []):
-                if cand.track_id in matched_track_ids:
-                    continue
-                if cand.source.source_id == source.id or cand.source.missing:
-                    relink_target = cand
-                    break
-
-            if relink_target is not None:
-                relink_target.source.source_id = source.id
-                relink_target.source.rel_path = rel_path
-                relink_target.source.size_bytes = f.stat().st_size
-                relink_target.source.missing = False
-                workspace.save_track_meta(relink_target, update_cache=False)
-                matched_track_ids.add(relink_target.track_id)
-                result.relinked += 1
-                continue
-
-            # Brand-new track
-            handler = get_handler_by_ext(f.suffix.lower())
-            if handler is None:
-                continue
-            raw = handler.read_metadata(f)
-            fallback_title, fallback_artists = _parse_filename_fallback(f.stem)
-            cover_hash = workspace.store_cover(raw.cover_bytes) if raw.cover_bytes else None
-
-            track_id = generate_id("trk")
-            meta = TrackMeta(
-                track_id=track_id,
-                title=raw.title or fallback_title,
-                artists=raw.artists or fallback_artists,
-                composers=raw.composers,
-                album=raw.album,
-                album_artists=raw.album_artists,
-                track_number=raw.track_number,
-                track_total=raw.track_total,
-                disc_number=raw.disc_number,
-                disc_total=raw.disc_total,
-                year=raw.year,
-                genres=raw.genres,
-                comment=raw.comment,
-                cover_hash=cover_hash,
-                source=TrackSourceRef(
-                    source_id=source.id,
-                    rel_path=rel_path,
-                    format=handler.format_name,
-                    size_bytes=f.stat().st_size,
-                    fast_sha256=fast_sha,
-                    duration_ms=raw.duration_ms,
-                    bitrate=raw.bitrate,
-                    sample_rate=raw.sample_rate,
-                    missing=False,
-                ),
+            _reconcile_scanned_file(
+                workspace,
+                source_id=source.id,
+                file_path=f,
+                rel_path=rel_path,
+                by_rel_in_source=by_rel_in_source,
+                by_sha=by_sha,
+                matched_track_ids=matched_track_ids,
+                result=result,
             )
-            workspace.save_track_meta(meta, update_cache=False)
-            by_sha.setdefault(fast_sha, []).append(meta)
-            matched_track_ids.add(track_id)
-            result.added += 1
-
-            # Import sibling .lrc first, else embedded lyrics if present
-            sibling_lrc = f.with_suffix(".lrc")
-            if sibling_lrc.is_file():
-                doc = parse_lrc(read_text_with_fallback(sibling_lrc), origin=f"lrc:{sibling_lrc.name}")
-                if doc.lines:
-                    workspace.save_lyrics(track_id, doc, update_cache=False)
-                    result.lyrics_imported += 1
-            elif raw.embedded_lyrics and raw.embedded_lyrics.strip():
-                doc = parse_lrc(raw.embedded_lyrics, origin="embedded")
-                if doc.lines:
-                    workspace.save_lyrics(track_id, doc, update_cache=False)
-                    result.lyrics_imported += 1
         except Exception as exc:
             result.errors.append({"file": str(f), "error": str(exc)})
 
-    # Mark missing files in this source WITHOUT deleting metadata or lyrics
-    for meta in by_rel_in_source.values():
-        if meta.track_id not in matched_track_ids:
-            if not meta.source.missing:
-                meta.source.missing = True
-                workspace.save_track_meta(meta, update_cache=False)
-            result.missing += 1
-
+    result.missing = _mark_missing_tracks(workspace, by_rel_in_source, matched_track_ids)
     source.last_scanned_at = utc_now_iso()
     workspace.update_source(source)
     workspace.ensure_cache().sync_workspace(workspace)

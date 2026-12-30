@@ -10,15 +10,16 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ..domain.models import ExportProfile, ExportRecord, ExportState, TrackMeta
+from ..domain.models import ExportProfile, ExportRecord, ExportState, LoudnessInfo, TrackMeta
 from ..domain.utils import sanitize_filename, utc_now_iso
 from .ffmpeg_tools import (
+    AudioProcessResult,
     measure_loudness_ebur128,
     process_audio_to_local,
     resolve_ffmpeg,
     resolve_output_format,
 )
-from .formats import get_handler_by_format
+from .formats import AudioFormatHandler, get_handler_by_format
 from .loudness import REPLAYGAIN_STANDARD_LUFS, retarget_loudness_info
 from .lyrics import compile_lyrics
 
@@ -157,6 +158,124 @@ def _cleanup_sidecars(audio_path: Path) -> None:
             sidecar.unlink(missing_ok=True)
 
 
+def _ensure_retag_loudness(
+    workspace: Workspace,
+    meta: TrackMeta,
+    src_path: Path,
+    profile: ExportProfile,
+    ffmpeg_path: str | None,
+) -> LoudnessInfo | None:
+    if profile.loudness != "replaygain":
+        return None
+    if meta.loudness is None or meta.loudness.reference_lufs != REPLAYGAIN_STANDARD_LUFS:
+        meta.loudness = measure_loudness_ebur128(
+            src_path,
+            resolve_ffmpeg(ffmpeg_path),
+            target_lufs=REPLAYGAIN_STANDARD_LUFS,
+        )
+        workspace.save_track_meta(meta)
+    return retarget_loudness_info(meta.loudness, profile.target_lufs)
+
+
+def _finalize_export_output(
+    workspace: Workspace,
+    state: ExportState,
+    *,
+    profile: ExportProfile,
+    track_id: str,
+    target_path: Path,
+    prev_path: Path | None,
+    audio_hash: str,
+    tag_hash: str,
+    lyrics_text: str | None,
+    save_state: bool,
+) -> None:
+    if prev_path is not None and prev_path != target_path and prev_path.exists():
+        prev_path.unlink(missing_ok=True)
+        _cleanup_sidecars(prev_path)
+    _sync_sidecar_lyrics(target_path, lyrics_text, profile.lyrics_mode, profile.lyrics_format)
+
+    rec_key = ExportState.key(profile.id, track_id)
+    state.records[rec_key] = ExportRecord(
+        profile_id=profile.id,
+        track_id=track_id,
+        output_path=str(target_path),
+        audio_hash=audio_hash,
+        tag_hash=tag_hash,
+        exported_at=utc_now_iso(),
+    )
+    if save_state:
+        workspace.save_export_state(state)
+
+
+def _run_retag_fast_path(
+    workspace: Workspace,
+    *,
+    handler: AudioFormatHandler,
+    out_fmt: str,
+    prev_path: Path,
+    target_path: Path,
+    src_path: Path,
+    meta: TrackMeta,
+    lyrics_text: str | None,
+    lyrics_lang: str,
+    cover_bytes: bytes | None,
+    profile: ExportProfile,
+    ffmpeg_path: str | None,
+) -> None:
+    with tempfile.TemporaryDirectory(prefix="mv_retag_") as tmpdir:
+        tmp_audio = Path(tmpdir) / f"track.{out_fmt}"
+        shutil.copy2(prev_path, tmp_audio)
+        tag_loudness = _ensure_retag_loudness(workspace, meta, src_path, profile, ffmpeg_path)
+        handler.write_metadata(
+            tmp_audio, meta, lyrics_text, cover_bytes, tag_loudness, profile, lyrics_lang=lyrics_lang
+        )
+        shutil.copy2(tmp_audio, target_path)
+
+
+def _run_full_build_path(
+    workspace: Workspace,
+    *,
+    handler: AudioFormatHandler,
+    out_fmt: str,
+    src_path: Path,
+    target_path: Path,
+    meta: TrackMeta,
+    lyrics_text: str | None,
+    lyrics_lang: str,
+    cover_bytes: bytes | None,
+    profile: ExportProfile,
+    ffmpeg_path: str | None,
+) -> AudioProcessResult:
+    with tempfile.TemporaryDirectory(prefix="mv_export_") as tmpdir:
+        tmp_out = Path(tmpdir) / f"out.{out_fmt}"
+        proc_res = process_audio_to_local(
+            src_path=src_path,
+            dst_local=tmp_out,
+            src_fmt=meta.source.format,
+            profile=profile,
+            ffmpeg_path=ffmpeg_path,
+            cached_source_loudness=meta.loudness,
+            src_sample_rate=meta.source.sample_rate,
+        )
+        if proc_res.source_loudness is not None and (
+            meta.loudness is None or meta.loudness.reference_lufs != REPLAYGAIN_STANDARD_LUFS
+        ):
+            meta.loudness = proc_res.source_loudness
+            workspace.save_track_meta(meta)
+        handler.write_metadata(
+            tmp_out,
+            meta,
+            lyrics_text,
+            cover_bytes,
+            proc_res.export_loudness,
+            profile,
+            lyrics_lang=lyrics_lang,
+        )
+        shutil.copy2(tmp_out, target_path)
+    return proc_res
+
+
 def export_track(
     workspace: Workspace,
     track_id: str,
@@ -201,14 +320,13 @@ def export_track(
 
     if state is None:
         state = workspace.load_export_state()
-    rec_key = ExportState.key(profile_id, track_id)
-    prev = state.records.get(rec_key)
+    prev = state.records.get(ExportState.key(profile_id, track_id))
     prev_path = Path(prev.output_path) if prev else None
+    audio_unchanged = not force and prev is not None and prev.audio_hash == a_hash
 
     if (
-        not force
+        audio_unchanged
         and prev is not None
-        and prev.audio_hash == a_hash
         and prev.tag_hash == t_hash
         and prev_path == target_path
         and target_path.is_file()
@@ -218,86 +336,61 @@ def export_track(
     target_path.parent.mkdir(parents=True, exist_ok=True)
 
     # Retag-only fast path (never re-encodes audio)
-    if (
-        not force
-        and prev is not None
-        and prev.audio_hash == a_hash
-        and prev_path is not None
-        and prev_path.is_file()
-    ):
-        with tempfile.TemporaryDirectory(prefix="mv_retag_") as tmpdir:
-            tmp_audio = Path(tmpdir) / f"track.{out_fmt}"
-            shutil.copy2(prev_path, tmp_audio)
-            tag_loudness = None
-            if profile.loudness == "replaygain":
-                if meta.loudness is None or meta.loudness.reference_lufs != REPLAYGAIN_STANDARD_LUFS:
-                    src_loudness = measure_loudness_ebur128(
-                        src_path,
-                        resolve_ffmpeg(cfg.ffmpeg_path),
-                        target_lufs=REPLAYGAIN_STANDARD_LUFS,
-                    )
-                    meta.loudness = src_loudness
-                    workspace.save_track_meta(meta)
-                tag_loudness = retarget_loudness_info(meta.loudness, profile.target_lufs)
-            handler.write_metadata(
-                tmp_audio, meta, lyrics_text, cover_bytes, tag_loudness, profile, lyrics_lang=doc.lang
-            )
-            shutil.copy2(tmp_audio, target_path)
-
-        if prev_path != target_path and prev_path.exists():
-            prev_path.unlink(missing_ok=True)
-            _cleanup_sidecars(prev_path)
-        _sync_sidecar_lyrics(target_path, lyrics_text, profile.lyrics_mode, profile.lyrics_format)
-
-        state.records[rec_key] = ExportRecord(
-            profile_id=profile_id,
+    if audio_unchanged and prev_path is not None and prev_path.is_file():
+        _run_retag_fast_path(
+            workspace,
+            handler=handler,
+            out_fmt=out_fmt,
+            prev_path=prev_path,
+            target_path=target_path,
+            src_path=src_path,
+            meta=meta,
+            lyrics_text=lyrics_text,
+            lyrics_lang=doc.lang,
+            cover_bytes=cover_bytes,
+            profile=profile,
+            ffmpeg_path=cfg.ffmpeg_path,
+        )
+        _finalize_export_output(
+            workspace,
+            state,
+            profile=profile,
             track_id=track_id,
-            output_path=str(target_path),
+            target_path=target_path,
+            prev_path=prev_path,
             audio_hash=a_hash,
             tag_hash=t_hash,
-            exported_at=utc_now_iso(),
+            lyrics_text=lyrics_text,
+            save_state=save_state,
         )
-        if save_state:
-            workspace.save_export_state(state)
         return {"track_id": track_id, "status": "retagged", "output": str(target_path), "title": meta.title}
 
     # Full build path (single-pass & locally staged)
-    with tempfile.TemporaryDirectory(prefix="mv_export_") as tmpdir:
-        tmp_out = Path(tmpdir) / f"out.{out_fmt}"
-        proc_res = process_audio_to_local(
-            src_path=src_path,
-            dst_local=tmp_out,
-            src_fmt=meta.source.format,
-            profile=profile,
-            ffmpeg_path=cfg.ffmpeg_path,
-            cached_source_loudness=meta.loudness,
-            src_sample_rate=meta.source.sample_rate,
-        )
-        if proc_res.source_loudness is not None and (
-            meta.loudness is None or meta.loudness.reference_lufs != REPLAYGAIN_STANDARD_LUFS
-        ):
-            meta.loudness = proc_res.source_loudness
-            workspace.save_track_meta(meta)
-        handler.write_metadata(
-            tmp_out, meta, lyrics_text, cover_bytes, proc_res.export_loudness, profile, lyrics_lang=doc.lang
-        )
-        shutil.copy2(tmp_out, target_path)
-
-    if prev_path is not None and prev_path != target_path and prev_path.exists():
-        prev_path.unlink(missing_ok=True)
-        _cleanup_sidecars(prev_path)
-    _sync_sidecar_lyrics(target_path, lyrics_text, profile.lyrics_mode, profile.lyrics_format)
-
-    state.records[rec_key] = ExportRecord(
-        profile_id=profile_id,
+    proc_res = _run_full_build_path(
+        workspace,
+        handler=handler,
+        out_fmt=out_fmt,
+        src_path=src_path,
+        target_path=target_path,
+        meta=meta,
+        lyrics_text=lyrics_text,
+        lyrics_lang=doc.lang,
+        cover_bytes=cover_bytes,
+        profile=profile,
+        ffmpeg_path=cfg.ffmpeg_path,
+    )
+    _finalize_export_output(
+        workspace,
+        state,
+        profile=profile,
         track_id=track_id,
-        output_path=str(target_path),
+        target_path=target_path,
+        prev_path=prev_path,
         audio_hash=a_hash,
         tag_hash=t_hash,
-        exported_at=utc_now_iso(),
+        lyrics_text=lyrics_text,
+        save_state=save_state,
     )
-    if save_state:
-        workspace.save_export_state(state)
     result: dict[str, Any] = {
         "track_id": track_id,
         "status": "exported",
