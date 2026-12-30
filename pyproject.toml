@@ -3,6 +3,8 @@ name = "music-vault"
 version = "0.4.0"
 description = "General-purpose offline music library manager, metadata/lyrics editor, and loudness-normalized export compiler"
 readme = "README.md"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.14"
 dependencies = [
     "PySide6>=6.7",
