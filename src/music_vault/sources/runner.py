@@ -105,7 +105,7 @@ class SourceRunner:
         self._rate_locks: dict[str, threading.Lock] = {}
         self._last_call_ts: dict[str, float] = {}
 
-    def __enter__(self) -> "SourceRunner":
+    def __enter__(self) -> SourceRunner:
         return self
 
     def __exit__(self, *_exc: object) -> None:

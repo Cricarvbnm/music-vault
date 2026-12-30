@@ -62,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
         if not getattr(args, "command", None):
             parser.print_help()
             return 0
-        handler = getattr(args, "handler")
+        handler = args.handler
         result = handler(args)
         if not getattr(args, "no_json", False):
             emit_json(result)

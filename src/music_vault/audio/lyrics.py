@@ -227,7 +227,7 @@ def compile_elrc(
         if line.words:
             aligned = align_ruby_to_words(line.ruby, line.words)
             chunks: list[str] = []
-            for word, w_ruby in zip(line.words, aligned):
+            for word, w_ruby in zip(line.words, aligned, strict=True):
                 w_txt = _render_word_text(word, w_ruby, ruby_mode=ruby_mode, ruby_template=ruby_template)
                 chunks.append(f"{format_elrc_word_timestamp(word.start_ms)}{w_txt}")
             last_word = line.words[-1]
@@ -313,7 +313,7 @@ def compile_ttml(
         inner_parts: list[str] = []
         if line.words:
             aligned = align_ruby_to_words(line.ruby, line.words)
-            for w_idx, (word, w_ruby) in enumerate(zip(line.words, aligned)):
+            for w_idx, (word, w_ruby) in enumerate(zip(line.words, aligned, strict=True)):
                 if word.end_ms is not None and word.end_ms >= word.start_ms:
                     w_end = word.end_ms
                 elif w_idx + 1 < len(line.words):
@@ -463,7 +463,7 @@ def merge_lrc_translations(
         for t_lang, t_text in active_translations.items():
             t_plain = [ln.strip() for ln in t_text.splitlines() if ln.strip()]
             if len(t_plain) == len(lines):
-                for line, t_val in zip(lines, t_plain):
+                for line, t_val in zip(lines, t_plain, strict=True):
                     line.translations[t_lang] = t_val
         return LyricsDocument(lang=lang, origin=origin, lines=lines)
 

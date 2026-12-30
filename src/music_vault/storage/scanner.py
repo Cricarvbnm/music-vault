@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 from ..audio.formats import get_handler_by_ext, supported_extensions
 from ..audio.lyrics import parse_lrc, read_text_with_fallback
@@ -284,7 +284,7 @@ def _scan_source_locked(
             result.errors.append({"file": str(f), "error": str(exc)})
 
     # Mark missing files in this source WITHOUT deleting metadata or lyrics
-    for rel, meta in by_rel_in_source.items():
+    for meta in by_rel_in_source.values():
         if meta.track_id not in matched_track_ids:
             if not meta.source.missing:
                 meta.source.missing = True

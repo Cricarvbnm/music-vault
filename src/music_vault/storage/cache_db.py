@@ -194,7 +194,7 @@ class LocalCacheDB:
         with self._connect() as conn:
             conn.execute("DELETE FROM tracks WHERE workspace_key=?", (workspace_key,))
 
-    def sync_workspace(self, workspace: "Workspace", force: bool = False) -> dict[str, int]:
+    def sync_workspace(self, workspace: Workspace, force: bool = False) -> dict[str, int]:
         """Incrementally sync workspace track JSON files into local SQLite."""
         ws_key = self.make_workspace_key(workspace.root)
         tracks_dir = workspace.tracks_dir

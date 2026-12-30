@@ -73,7 +73,7 @@ def write_icon(output: Path) -> None:
 def build_launcher(folder: Path) -> None:
     work = folder.parent
     write_icon(work / "vault.ico")
-    compiler = Path(os.environ["SystemRoot"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+    compiler = Path(os.environ["SYSTEMROOT"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
     (work / "Version.cs").write_text(
         f'[assembly: System.Reflection.AssemblyFileVersion("{VERSION}")]\n', encoding="utf8"
     )

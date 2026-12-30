@@ -9,6 +9,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import pytest
+
 from music_vault.audio.lyrics import merge_lrc_translations
 from music_vault.domain.models import TrackMeta, TrackSourceRef
 from music_vault.sources.matcher import (
@@ -217,11 +219,8 @@ def test_registry_builtins_secrets_priority_and_delete_guard(tmp_path: Path):
     assert after.index("ext.secret") == before.index("ext.secret") - 1
 
     # Built-in deletion guard
-    try:
+    with pytest.raises(ValueError):
         reg.remove_source("builtin.lrclib")
-        assert False, "Expected ValueError for deleting built-in source"
-    except ValueError:
-        pass
 
 
 class _MockAPIHandler(BaseHTTPRequestHandler):
@@ -240,7 +239,7 @@ class _MockAPIHandler(BaseHTTPRequestHandler):
             )
             self._send(503, "application/json", body)
             return
-        elif parsed.path == "/ws/2/recording":
+        if parsed.path == "/ws/2/recording":
             body = json.dumps(
                 {
                     "recordings": [
@@ -284,9 +283,7 @@ class _MockAPIHandler(BaseHTTPRequestHandler):
                 }
             ).encode("utf-8")
             self._send(200, "application/json", body)
-        elif parsed.path == "/caa/release/mb-rel-1/front-500":
-            self._send(200, "image/png", _TINY_PNG)
-        elif parsed.path == "/img/1200x1200bb.jpg":
+        elif parsed.path in ("/caa/release/mb-rel-1/front-500", "/img/1200x1200bb.jpg"):
             self._send(200, "image/png", _TINY_PNG)
         elif parsed.path == "/itunes/search":
             assert qs.get("country") == ["JP"]

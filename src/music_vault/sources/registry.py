@@ -191,16 +191,8 @@ class SourceRegistry:
 
         effective: dict[str, Any] = {}
         for sdef in src.manifest.settings:
-            if sdef.is_secret:
-                if sdef.key in secret_saved:
-                    effective[sdef.key] = secret_saved[sdef.key]
-                else:
-                    effective[sdef.key] = sdef.default
-            else:
-                if sdef.key in public_saved:
-                    effective[sdef.key] = public_saved[sdef.key]
-                else:
-                    effective[sdef.key] = sdef.default
+            bucket = secret_saved if sdef.is_secret else public_saved
+            effective[sdef.key] = bucket.get(sdef.key, sdef.default)
         return effective
 
     def save_source_settings(self, source_id: str, values: dict[str, Any]) -> None:

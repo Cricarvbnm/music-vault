@@ -362,11 +362,14 @@ def _cmd_track_lyrics_patch(args: argparse.Namespace) -> dict[str, Any]:
         line_data = lines[target_idx].model_dump()
         fields = lp.model_fields_set
         line_changed = False
-        if "new_start_ms" in fields and lp.new_start_ms is not None:
-            if lp.new_start_ms != line_data["start_ms"]:
-                line_data["start_ms"] = lp.new_start_ms
-                needs_sort = True
-                line_changed = True
+        if (
+            "new_start_ms" in fields
+            and lp.new_start_ms is not None
+            and lp.new_start_ms != line_data["start_ms"]
+        ):
+            line_data["start_ms"] = lp.new_start_ms
+            needs_sort = True
+            line_changed = True
         if "end_ms" in fields:
             line_data["end_ms"] = lp.end_ms
             line_changed = True

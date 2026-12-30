@@ -228,12 +228,12 @@ def test_full_metadata_loudness_lyrics_modes_and_incremental_export(tmp_path: Pa
     assert list(tags["TPOS"].text) == ["1/2"]
     assert [str(x) for x in tags["TDRC"].text] == ["2025"]
     assert "Pop" in tags["TCON"].text
-    assert any(k.startswith("COMM") for k in tags.keys())
-    assert any(k.startswith("APIC") for k in tags.keys())
-    assert not any(k.startswith("SYLT") for k in tags.keys())
+    assert any(k.startswith("COMM") for k in tags)
+    assert any(k.startswith("APIC") for k in tags)
+    assert not any(k.startswith("SYLT") for k in tags)
     assert "TXXX:REPLAYGAIN_TRACK_GAIN" in tags
     assert tags["TXXX:REPLAYGAIN_REFERENCE_LOUDNESS"].text[0] == "-18.00 LUFS"
-    uslt_key = next(k for k in tags.keys() if k.startswith("USLT"))
+    uslt_key = next(k for k in tags if k.startswith("USLT"))
     assert "第一行" in tags[uslt_key].text
 
     # Record canonical source loudness at -18.0 LUFS
@@ -283,7 +283,7 @@ def test_full_metadata_loudness_lyrics_modes_and_incremental_export(tmp_path: Pa
     baked_path = Path(res_bake["output"])
     assert not baked_path.with_suffix(".lrc").exists()
     btags = ID3(str(baked_path))
-    assert not any(k.startswith("USLT") for k in btags.keys())
+    assert not any(k.startswith("USLT") for k in btags)
     assert "TXXX:REPLAYGAIN_TRACK_GAIN" not in btags
     measured = measure_loudness_ebur128(baked_path, ffmpeg_exe, target_lufs=-18.0)
     assert abs(measured.integrated_lufs - (-14.0)) <= 1.5
@@ -380,7 +380,7 @@ def test_export_ruby_mode_template_and_uslt_lang(tmp_path: Path):
     assert "春风" in lrc_text
 
     tags = ID3(str(mp3_path))
-    uslt_key = next(k for k in tags.keys() if k.startswith("USLT"))
+    uslt_key = next(k for k in tags if k.startswith("USLT"))
     assert tags[uslt_key].lang == "jpn"
     assert "春（はる）の風（かぜ）" in tags[uslt_key].text
 

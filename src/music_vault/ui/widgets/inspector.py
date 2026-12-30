@@ -945,7 +945,7 @@ class TrackInspector(QWidget):
 
             existing_langs: list[str] = []
             for ln in self._lyrics.lines:
-                for k in ln.translations.keys():
+                for k in ln.translations:
                     if k not in existing_langs:
                         existing_langs.append(k)
             if existing_langs:

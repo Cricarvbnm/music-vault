@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 _RUBY_RE = re.compile(r"\{([^|{}]+)\|([^{}]+)\}")
 
@@ -33,7 +33,7 @@ _FILENAME_MAP = str.maketrans(
 
 
 def utc_now_iso() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    return datetime.now(UTC).replace(microsecond=0).isoformat()
 
 
 def generate_id(prefix: str, length: int = 12) -> str:

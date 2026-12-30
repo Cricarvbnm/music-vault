@@ -6,8 +6,9 @@ import hashlib
 import json
 import shutil
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any
 
 from ..domain.models import ExportProfile, ExportRecord, ExportState, TrackMeta
 from ..domain.utils import sanitize_filename, utc_now_iso
@@ -157,7 +158,7 @@ def _cleanup_sidecars(audio_path: Path) -> None:
 
 
 def export_track(
-    workspace: "Workspace",
+    workspace: Workspace,
     track_id: str,
     profile_id: str,
     force: bool = False,
@@ -311,7 +312,7 @@ def export_track(
 
 
 def export_tracks(
-    workspace: "Workspace",
+    workspace: Workspace,
     track_ids: list[str],
     profile_id: str,
     force: bool = False,

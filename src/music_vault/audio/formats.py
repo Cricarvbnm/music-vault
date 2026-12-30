@@ -197,15 +197,15 @@ class MP3FormatHandler:
                 genres.extend(split_multi_value(str(val)))
             raw.genres = dedupe_strings(genres)
 
-        for key in tags.keys():
+        for key in tags:
             if key.startswith("COMM") and tags[key].text:
                 raw.comment = str(tags[key].text[0]).strip()
                 break
-        for key in tags.keys():
+        for key in tags:
             if key.startswith("APIC"):
                 raw.cover_bytes = bytes(tags[key].data)
                 break
-        for key in tags.keys():
+        for key in tags:
             if key.startswith("USLT") and getattr(tags[key], "text", ""):
                 raw.embedded_lyrics = str(tags[key].text)
                 break

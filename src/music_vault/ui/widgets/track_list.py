@@ -90,7 +90,7 @@ class StatusBadgeDelegate(QStyledItemDelegate):
         x = opt.rect.left() + max(6, (opt.rect.width() - total_w) / 2.0)
         y = opt.rect.top() + (opt.rect.height() - pill_h) / 2.0
 
-        for tok, w in zip(tokens, widths):
+        for tok, w in zip(tokens, widths, strict=True):
             bg_hex, fg_hex, bd_hex = _BADGE_STYLES.get(tok, ("#252c3c", "#b7c2d9", "#343d52"))
             rect = QRectF(x, y, w, pill_h)
             painter.setBrush(QColor(bg_hex))

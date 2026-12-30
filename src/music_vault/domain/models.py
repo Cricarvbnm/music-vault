@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from itertools import pairwise
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -89,7 +90,7 @@ class LyricWord(BaseModel):
         return v
 
     @model_validator(mode="after")
-    def _validate_word(self) -> "LyricWord":
+    def _validate_word(self) -> LyricWord:
         if self.end_ms is not None and self.end_ms < self.start_ms:
             raise ValueError("end_ms must be >= start_ms")
         if self.ruby is not None and self.ruby != "":
@@ -119,7 +120,7 @@ class LyricLine(BaseModel):
         return v
 
     @model_validator(mode="after")
-    def _validate_ruby(self) -> "LyricLine":
+    def _validate_ruby(self) -> LyricLine:
         if self.end_ms is not None and self.end_ms < self.start_ms:
             raise ValueError("end_ms must be >= start_ms")
         if self.ruby is not None and self.ruby != "":
@@ -129,7 +130,7 @@ class LyricLine(BaseModel):
                     f"ruby annotation base text mismatch: strip_ruby({self.ruby!r}) == {stripped!r} != {self.text!r}"
                 )
         if self.words:
-            for prev, curr in zip(self.words, self.words[1:]):
+            for prev, curr in pairwise(self.words):
                 if curr.start_ms < prev.start_ms:
                     raise ValueError("words start_ms must be monotonically non-decreasing")
             joined = "".join(w.text for w in self.words)
