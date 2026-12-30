@@ -37,6 +37,18 @@ uv run --no-dev music-vault gui
 
 本软件不捆绑 FFmpeg。扫描、编辑以及「保持原格式」且关闭响度处理的导出均可离线直接使用。转码、重采样、测量响度或调整音量时，请自行安装 [FFmpeg](https://ffmpeg.org/download.html)，加入系统 `PATH` 或在「设置」中指定可执行文件路径。
 
+## 本地构建 Windows 安装包
+
+在 Windows x64 环境安装 `uv` 后运行：
+
+```powershell
+uv run --locked python scripts/build_windows.py                     # 同时生成便携 ZIP 与 NSIS 安装程序
+uv run --locked python scripts/build_windows.py --target portable   # 仅生成便携 ZIP
+uv run --locked python scripts/build_windows.py --target installer  # 仅生成 NSIS 安装程序
+```
+
+产物输出到 `dist/`。脚本仅供本地自建自用；若将生成的 ZIP/EXE 再分发给他人，需自行履行 `AGPL-3.0-only` 及所含第三方组件（Qt/PySide6、mutagen、CPython、NSIS 等）的许可与源码义务。
+
 ## 命令行示例
 
 ```bash

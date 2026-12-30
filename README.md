@@ -37,6 +37,18 @@ uv run --no-dev music-vault gui
 
 FFmpeg is not bundled. Scanning, editing, and original-format copies with loudness disabled work without it. For transcoding, resampling, or loudness processing, [install FFmpeg](https://ffmpeg.org/download.html) separately and either add it to `PATH` or select the executable in Settings.
 
+## Build Windows Packages Locally
+
+On Windows x64 with `uv`:
+
+```powershell
+uv run --locked python scripts/build_windows.py                     # portable ZIP + NSIS installer
+uv run --locked python scripts/build_windows.py --target portable   # portable ZIP only
+uv run --locked python scripts/build_windows.py --target installer  # NSIS installer only
+```
+
+Outputs are written to `dist/`. This script is intended for local self-builds; if you redistribute the generated binaries, you must comply with `AGPL-3.0-only` and the licenses of bundled third-party components (Qt/PySide6, mutagen, CPython, NSIS, etc.).
+
 ## CLI Examples
 
 ```bash
