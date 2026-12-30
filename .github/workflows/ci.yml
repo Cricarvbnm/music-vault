@@ -56,3 +56,23 @@ jobs:
       - run: uv sync --locked
       - run: uv run --locked pytest
       - run: uv build
+
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+          version: "0.14.0"
+      - run: uv sync --locked
+      - name: Build Windows portable ZIP and NSIS installer
+        run: |
+          uv run --locked python scripts/build_windows.py
+          if ($LASTEXITCODE) { exit 1 }
+          $zip = Get-Item dist/MusicVault-*-windows-x64.zip
+          $exe = Get-Item dist/MusicVault-*-setup-x64.exe
+          if (-not $zip -or -not $exe) { throw "Expected portable ZIP and NSIS installer" }
