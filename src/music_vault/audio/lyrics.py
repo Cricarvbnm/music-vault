@@ -7,7 +7,16 @@ from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
 from xml.sax.saxutils import quoteattr as xml_quoteattr
 
-from ..domain.models import LyricLine, LyricsDocument, LyricsFormat, LyricsLayout, LyricsRubyMode, LyricWord
+from ..domain.models import (
+    LyricLine,
+    LyricLinePatch,
+    LyricsDocument,
+    LyricsFormat,
+    LyricsLayout,
+    LyricsPatch,
+    LyricsRubyMode,
+    LyricWord,
+)
 from ..domain.utils import (
     DEFAULT_RUBY_TEMPLATE,
     iter_ruby_tokens,
@@ -560,3 +569,123 @@ def merge_lrc_translations(
                 lines[best_idx].translations[t_lang] = t_content
                 used_indices.add(best_idx)
     return LyricsDocument(lang=lang, origin=origin, lines=lines)
+
+
+def _resolve_patch_target_index(lines: list[LyricLine], lp: LyricLinePatch) -> int:
+    if lp.index is None and lp.start_ms is None:
+        raise ValueError("Each line patch must specify 'index' and/or 'start_ms'.")
+    if lp.index is not None:
+        if lp.index < 0 or lp.index >= len(lines):
+            raise LookupError(f"Lyric line index out of range: {lp.index} (line_count={len(lines)})")
+        if lp.start_ms is not None and lines[lp.index].start_ms != lp.start_ms:
+            raise ValueError(
+                f"Line patch mismatch: index {lp.index} has start_ms={lines[lp.index].start_ms}, "
+                f"not {lp.start_ms}."
+            )
+        return lp.index
+
+    matches = [i for i, ln in enumerate(lines) if ln.start_ms == lp.start_ms]
+    if not matches:
+        raise LookupError(f"No lyric line found with start_ms={lp.start_ms}.")
+    if len(matches) > 1:
+        raise ValueError(
+            f"Ambiguous start_ms={lp.start_ms} matches {len(matches)} lines; specify 'index' instead."
+        )
+    return matches[0]
+
+
+def _apply_line_patch(line: LyricLine, lp: LyricLinePatch) -> tuple[LyricLine, bool, bool]:
+    line_data = line.model_dump()
+    fields = lp.model_fields_set
+    line_changed = False
+    needs_sort = False
+
+    if "new_start_ms" in fields and lp.new_start_ms is not None and lp.new_start_ms != line_data["start_ms"]:
+        line_data["start_ms"] = lp.new_start_ms
+        needs_sort = True
+        line_changed = True
+    if "end_ms" in fields:
+        line_data["end_ms"] = lp.end_ms
+        line_changed = True
+    if "text" in fields and lp.text is not None:
+        line_data["text"] = lp.text
+        line_changed = True
+    if "ruby" in fields:
+        line_data["ruby"] = None if (lp.ruby is None or lp.ruby == "") else lp.ruby
+        line_changed = True
+    if "words" in fields:
+        line_data["words"] = [w.model_dump() for w in (lp.words or [])]
+        line_changed = True
+    if "translations" in fields and lp.translations is not None:
+        tr = dict(line_data.get("translations") or {})
+        for k, v in lp.translations.items():
+            if v is None or v == "":
+                tr.pop(k, None)
+            else:
+                tr[k] = v
+        line_data["translations"] = tr
+        line_changed = True
+
+    return LyricLine.model_validate(line_data), line_changed, needs_sort
+
+
+def _resolve_header_value(
+    current: str,
+    override: str | None,
+    patch: LyricsPatch,
+    field_name: str,
+) -> tuple[str, bool]:
+    if override is not None:
+        candidate = override.strip()
+    elif field_name in patch.model_fields_set and getattr(patch, field_name) is not None:
+        candidate = str(getattr(patch, field_name)).strip()
+    else:
+        return current, False
+    return (candidate, True) if candidate != current else (current, False)
+
+
+def apply_lyrics_patch(
+    doc: LyricsDocument,
+    patch: LyricsPatch,
+    *,
+    lang: str | None = None,
+    origin: str | None = None,
+) -> tuple[LyricsDocument, list[str], int]:
+    """Apply an incremental LyricsPatch and optional header overrides to a LyricsDocument.
+
+    Returns ``(updated_doc, changed_fields, patched_lines)``.
+    Raises ``LookupError`` when a target line cannot be found and ``ValueError`` on validation/ambiguity errors.
+    """
+    changed_fields: list[str] = []
+    new_lang, lang_changed = _resolve_header_value(doc.lang, lang, patch, "lang")
+    if lang_changed:
+        changed_fields.append("lang")
+
+    new_origin, origin_changed = _resolve_header_value(doc.origin, origin, patch, "origin")
+    if origin_changed:
+        changed_fields.append("origin")
+
+    lines = list(doc.lines)
+    patched_lines = 0
+    needs_sort = False
+    for lp in patch.lines:
+        target_idx = _resolve_patch_target_index(lines, lp)
+        updated_line, line_changed, line_moved = _apply_line_patch(lines[target_idx], lp)
+        lines[target_idx] = updated_line
+        needs_sort = needs_sort or line_moved
+        if line_changed:
+            patched_lines += 1
+
+    if needs_sort:
+        lines.sort(key=lambda x: x.start_ms)
+    updated = LyricsDocument.model_validate(
+        {
+            "schema_version": doc.schema_version,
+            "lang": new_lang,
+            "origin": new_origin,
+            "lines": [ln.model_dump() for ln in lines],
+        }
+    )
+    if patched_lines > 0 and "lines" not in changed_fields:
+        changed_fields.append("lines")
+    return updated, changed_fields, patched_lines

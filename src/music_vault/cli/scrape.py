@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from ..domain.models import TrackMeta
 from ..domain.utils import generate_id, utc_now_iso
 from ..sources.matcher import (
     apply_batch_proposals,
@@ -139,6 +140,50 @@ def _parse_fields_arg(raw: str | None) -> set[str] | None:
     return fields
 
 
+def _pick_candidate[T](cands: list[T], pick: int, label: str) -> T:
+    if pick < 1 or pick > len(cands):
+        raise CliError("NOT_FOUND", f"{label} index {pick} out of range (found {len(cands)}).", exit_code=3)
+    return cands[pick - 1]
+
+
+def _format_metadata_candidates(
+    meta: TrackMeta,
+    cands: list[MetadataCandidate],
+    *,
+    limit: int,
+    verbose: bool,
+) -> list[dict[str, Any]]:
+    out_cands: list[dict[str, Any]] = []
+    for i, c in enumerate(cands[: max(0, limit)], start=1):
+        dumped = c.model_dump()
+        diffs = compute_metadata_diff(meta, c)
+        if not verbose:
+            dumped.pop("extra", None)
+            diff_list = [dataclasses.asdict(d) for d in diffs if d.is_different]
+        else:
+            diff_list = [dataclasses.asdict(d) for d in diffs]
+        out_cands.append({"index": i, **dumped, "diff": diff_list})
+    return out_cands
+
+
+def _format_lyrics_candidates(
+    cands: list[LyricsCandidate],
+    *,
+    limit: int,
+    verbose: bool,
+) -> list[dict[str, Any]]:
+    out_cands: list[dict[str, Any]] = []
+    for i, c in enumerate(cands[: max(0, limit)], start=1):
+        dumped = c.model_dump()
+        if not verbose:
+            preview = _extract_lyrics_preview(c.extra)
+            dumped.pop("extra", None)
+            if preview:
+                dumped["lyrics_preview"] = preview
+        out_cands.append({"index": i, **dumped})
+    return out_cands
+
+
 def _cmd_scrape_metadata(args: argparse.Namespace) -> dict[str, Any]:
     ws = open_workspace(args, sync=False)
     meta = load_track_or_404(ws, args.track_id)
@@ -147,18 +192,10 @@ def _cmd_scrape_metadata(args: argparse.Namespace) -> dict[str, Any]:
     requested_fields = _parse_fields_arg(args.fields)
 
     traces: list[SourceExecutionTrace] = []
-    if args.apply and args.search_id:
-        cands = _load_scrape_cache_entry(ws, args.search_id, "metadata", meta.track_id)
-        if args.pick < 1 or args.pick > len(cands):
-            raise CliError(
-                "NOT_FOUND", f"Candidate index {args.pick} out of range (found {len(cands)}).", exit_code=3
-            )
-        with SourceRunner(proxy_url=proxy) as runner:
-            chosen, detail_trace = fetch_metadata_detail(registry, runner, cands[args.pick - 1])
-            if detail_trace is not None:
-                traces.append(detail_trace)
-    else:
-        with SourceRunner(proxy_url=proxy) as runner:
+    with SourceRunner(proxy_url=proxy) as runner:
+        if args.apply and args.search_id:
+            cands = _load_scrape_cache_entry(ws, args.search_id, "metadata", meta.track_id)
+        else:
             cands, traces = search_metadata_for_track(
                 registry,
                 runner,
@@ -170,40 +207,28 @@ def _cmd_scrape_metadata(args: argparse.Namespace) -> dict[str, Any]:
             )
             if not args.apply:
                 search_id = _save_scrape_cache(ws, "metadata", meta.track_id, cands)
-                shown = cands[: max(0, args.limit)]
-                out_cands: list[dict[str, Any]] = []
-                for i, c in enumerate(shown, start=1):
-                    dumped = c.model_dump()
-                    diffs = compute_metadata_diff(meta, c)
-                    if not args.verbose:
-                        dumped.pop("extra", None)
-                        diff_list = [dataclasses.asdict(d) for d in diffs if d.is_different]
-                    else:
-                        diff_list = [dataclasses.asdict(d) for d in diffs]
-                    out_cands.append({"index": i, **dumped, "diff": diff_list})
                 return {
                     "track_id": meta.track_id,
                     "search_id": search_id,
                     "applied": False,
-                    "candidates": out_cands,
+                    "candidates": _format_metadata_candidates(
+                        meta, cands, limit=args.limit, verbose=bool(args.verbose)
+                    ),
                     "traces": [compact_trace(t) for t in traces],
                 }
 
-            if args.pick < 1 or args.pick > len(cands):
-                raise CliError(
-                    "NOT_FOUND",
-                    f"Candidate index {args.pick} out of range (found {len(cands)}).",
-                    exit_code=3,
-                )
-            chosen, detail_trace = fetch_metadata_detail(registry, runner, cands[args.pick - 1])
-            if detail_trace is not None:
-                traces.append(detail_trace)
+        picked = _pick_candidate(cands, args.pick, "Candidate")
+        chosen, detail_trace = fetch_metadata_detail(registry, runner, picked)
+        if detail_trace is not None:
+            traces.append(detail_trace)
 
     diffs = compute_metadata_diff(meta, chosen)
     selected = select_metadata_diff_fields(diffs, fields=requested_fields, overwrite=bool(args.overwrite))
-    cover_bytes: bytes | None = None
-    if "cover" in selected and chosen.cover_url:
-        cover_bytes = download_cover_bytes(chosen.cover_url, headers=chosen.cover_headers, proxy_url=proxy)
+    cover_bytes = (
+        download_cover_bytes(chosen.cover_url, headers=chosen.cover_headers, proxy_url=proxy)
+        if "cover" in selected and chosen.cover_url
+        else None
+    )
     updated = apply_metadata_fields(ws, meta, chosen, selected, cover_bytes=cover_bytes)
     result: dict[str, Any] = {
         "track_id": meta.track_id,
@@ -225,19 +250,10 @@ def _cmd_scrape_lyrics(args: argparse.Namespace) -> dict[str, Any]:
     proxy = effective_proxy(args)
 
     traces: list[SourceExecutionTrace] = []
-    if args.apply and args.search_id:
-        cands = _load_scrape_cache_entry(ws, args.search_id, "lyrics", meta.track_id)
-        if args.pick < 1 or args.pick > len(cands):
-            raise CliError(
-                "NOT_FOUND",
-                f"Lyrics candidate index {args.pick} out of range (found {len(cands)}).",
-                exit_code=3,
-            )
-        with SourceRunner(proxy_url=proxy) as runner:
-            incoming, ltrace = fetch_lyrics_document(registry, runner, cands[args.pick - 1])
-            traces.append(ltrace)
-    else:
-        with SourceRunner(proxy_url=proxy) as runner:
+    with SourceRunner(proxy_url=proxy) as runner:
+        if args.apply and args.search_id:
+            cands = _load_scrape_cache_entry(ws, args.search_id, "lyrics", meta.track_id)
+        else:
             cands, traces = search_lyrics_for_track(
                 registry,
                 runner,
@@ -249,32 +265,19 @@ def _cmd_scrape_lyrics(args: argparse.Namespace) -> dict[str, Any]:
             )
             if not args.apply:
                 search_id = _save_scrape_cache(ws, "lyrics", meta.track_id, cands)
-                shown = cands[: max(0, args.limit)]
-                out_cands = []
-                for i, c in enumerate(shown, start=1):
-                    dumped = c.model_dump()
-                    if not args.verbose:
-                        preview = _extract_lyrics_preview(c.extra)
-                        dumped.pop("extra", None)
-                        if preview:
-                            dumped["lyrics_preview"] = preview
-                    out_cands.append({"index": i, **dumped})
                 return {
                     "track_id": meta.track_id,
                     "search_id": search_id,
                     "applied": False,
-                    "candidates": out_cands,
+                    "candidates": _format_lyrics_candidates(
+                        cands, limit=args.limit, verbose=bool(args.verbose)
+                    ),
                     "traces": [compact_trace(t) for t in traces],
                 }
 
-            if args.pick < 1 or args.pick > len(cands):
-                raise CliError(
-                    "NOT_FOUND",
-                    f"Lyrics candidate index {args.pick} out of range (found {len(cands)}).",
-                    exit_code=3,
-                )
-            incoming, ltrace = fetch_lyrics_document(registry, runner, cands[args.pick - 1])
-            traces.append(ltrace)
+        picked = _pick_candidate(cands, args.pick, "Lyrics candidate")
+        incoming, ltrace = fetch_lyrics_document(registry, runner, picked)
+        traces.append(ltrace)
 
     if not incoming.lines:
         raise CliError("NOT_FOUND", "Selected lyrics candidate returned empty lyrics.", exit_code=3)

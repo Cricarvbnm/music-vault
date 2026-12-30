@@ -8,8 +8,14 @@ from typing import Any
 
 from ..audio.ffmpeg_tools import measure_loudness_ebur128, resolve_ffmpeg
 from ..audio.loudness import REPLAYGAIN_STANDARD_LUFS, retarget_loudness_info
-from ..audio.lyrics import compile_lyrics, merge_lrc_translations, parse_lrc, read_text_with_fallback
-from ..domain.models import LyricLine, LyricsDocument, LyricsPatch, TrackMeta
+from ..audio.lyrics import (
+    apply_lyrics_patch,
+    compile_lyrics,
+    merge_lrc_translations,
+    parse_lrc,
+    read_text_with_fallback,
+)
+from ..domain.models import LyricsDocument, LyricsPatch, TrackMeta
 from ..domain.utils import DEFAULT_RUBY_TEMPLATE
 from ..storage.fs_utils import is_valid_image_bytes
 from .common import (
@@ -146,24 +152,23 @@ def _cmd_track_show(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
-def _cmd_track_edit(args: argparse.Namespace) -> dict[str, Any]:
-    ws = open_workspace(args, sync=False)
-    meta = load_track_or_404(ws, args.track_id)
-    data = meta.model_dump()
+def _apply_patch_json_to_meta_dict(data: dict[str, Any], patch_arg: str) -> None:
+    patch = read_json_arg(patch_arg)
+    if not isinstance(patch, dict):
+        raise CliError("VALIDATION_ERROR", "--patch-json must be a JSON object.", exit_code=2)
+    unknown = sorted(set(patch.keys()) - EDITABLE_META_SET)
+    if unknown:
+        raise CliError(
+            "VALIDATION_ERROR",
+            f"Disallowed or unknown fields in --patch-json: {', '.join(unknown)}",
+            exit_code=2,
+        )
+    data.update(patch)
 
+
+def _apply_track_edit_args(data: dict[str, Any], args: argparse.Namespace) -> None:
     if args.patch_json:
-        patch = read_json_arg(args.patch_json)
-        if not isinstance(patch, dict):
-            raise CliError("VALIDATION_ERROR", "--patch-json must be a JSON object.", exit_code=2)
-        unknown = sorted(set(patch.keys()) - EDITABLE_META_SET)
-        if unknown:
-            raise CliError(
-                "VALIDATION_ERROR",
-                f"Disallowed or unknown fields in --patch-json: {', '.join(unknown)}",
-                exit_code=2,
-            )
-        for key, val in patch.items():
-            data[key] = val
+        _apply_patch_json_to_meta_dict(data, args.patch_json)
 
     for field_name in (
         "title",
@@ -198,14 +203,25 @@ def _cmd_track_edit(args: argparse.Namespace) -> dict[str, Any]:
                 ext_ids[k] = v
         data["external_ids"] = ext_ids
 
-    updated = TrackMeta.model_validate(data)
+
+def _compute_track_diff(before: TrackMeta, after: TrackMeta) -> dict[str, dict[str, Any]]:
     diff: dict[str, dict[str, Any]] = {}
     for field_name in EDITABLE_META_FIELDS:
-        old_val = getattr(meta, field_name)
-        new_val = getattr(updated, field_name)
+        old_val = getattr(before, field_name)
+        new_val = getattr(after, field_name)
         if old_val != new_val:
             diff[field_name] = {"before": old_val, "after": new_val}
+    return diff
 
+
+def _cmd_track_edit(args: argparse.Namespace) -> dict[str, Any]:
+    ws = open_workspace(args, sync=False)
+    meta = load_track_or_404(ws, args.track_id)
+    data = meta.model_dump()
+    _apply_track_edit_args(data, args)
+
+    updated = TrackMeta.model_validate(data)
+    diff = _compute_track_diff(meta, updated)
     if not args.dry_run and diff:
         ws.save_track_meta(updated)
     return {
@@ -294,120 +310,17 @@ def _cmd_track_lyrics_patch(args: argparse.Namespace) -> dict[str, Any]:
     ws = open_workspace(args, sync=False)
     load_track_or_404(ws, args.track_id)
     doc = ws.load_lyrics(args.track_id)
-
     patch = LyricsPatch.model_validate(read_json_arg(args.json_file)) if args.json_file else LyricsPatch()
-    changed_fields: list[str] = []
-    if args.lang is not None:
-        new_lang = args.lang.strip()
-        if new_lang != doc.lang:
-            doc.lang = new_lang
-            changed_fields.append("lang")
-    elif "lang" in patch.model_fields_set and patch.lang is not None:
-        new_lang = patch.lang.strip()
-        if new_lang != doc.lang:
-            doc.lang = new_lang
-            changed_fields.append("lang")
 
-    if args.origin is not None:
-        new_origin = args.origin.strip()
-        if new_origin != doc.origin:
-            doc.origin = new_origin
-            changed_fields.append("origin")
-    elif "origin" in patch.model_fields_set and patch.origin is not None:
-        new_origin = patch.origin.strip()
-        if new_origin != doc.origin:
-            doc.origin = new_origin
-            changed_fields.append("origin")
+    try:
+        updated, changed_fields, patched_lines = apply_lyrics_patch(
+            doc, patch, lang=args.lang, origin=args.origin
+        )
+    except LookupError as exc:
+        raise CliError("NOT_FOUND", str(exc), exit_code=3) from exc
+    except ValueError as exc:
+        raise CliError("VALIDATION_ERROR", str(exc), exit_code=2) from exc
 
-    lines = list(doc.lines)
-    patched_lines = 0
-    needs_sort = False
-    for lp in patch.lines:
-        if lp.index is None and lp.start_ms is None:
-            raise CliError(
-                "VALIDATION_ERROR",
-                "Each line patch must specify 'index' and/or 'start_ms'.",
-                exit_code=2,
-            )
-        if lp.index is not None:
-            if lp.index < 0 or lp.index >= len(lines):
-                raise CliError(
-                    "NOT_FOUND",
-                    f"Lyric line index out of range: {lp.index} (line_count={len(lines)})",
-                    exit_code=3,
-                )
-            target_idx = lp.index
-            if lp.start_ms is not None and lines[target_idx].start_ms != lp.start_ms:
-                raise CliError(
-                    "VALIDATION_ERROR",
-                    f"Line patch mismatch: index {lp.index} has start_ms={lines[target_idx].start_ms}, not {lp.start_ms}.",
-                    exit_code=2,
-                )
-        else:
-            matches = [i for i, ln in enumerate(lines) if ln.start_ms == lp.start_ms]
-            if not matches:
-                raise CliError(
-                    "NOT_FOUND",
-                    f"No lyric line found with start_ms={lp.start_ms}.",
-                    exit_code=3,
-                )
-            if len(matches) > 1:
-                raise CliError(
-                    "VALIDATION_ERROR",
-                    f"Ambiguous start_ms={lp.start_ms} matches {len(matches)} lines; specify 'index' instead.",
-                    exit_code=2,
-                )
-            target_idx = matches[0]
-
-        line_data = lines[target_idx].model_dump()
-        fields = lp.model_fields_set
-        line_changed = False
-        if (
-            "new_start_ms" in fields
-            and lp.new_start_ms is not None
-            and lp.new_start_ms != line_data["start_ms"]
-        ):
-            line_data["start_ms"] = lp.new_start_ms
-            needs_sort = True
-            line_changed = True
-        if "end_ms" in fields:
-            line_data["end_ms"] = lp.end_ms
-            line_changed = True
-        if "text" in fields and lp.text is not None:
-            line_data["text"] = lp.text
-            line_changed = True
-        if "ruby" in fields:
-            line_data["ruby"] = None if (lp.ruby is None or lp.ruby == "") else lp.ruby
-            line_changed = True
-        if "words" in fields:
-            line_data["words"] = [w.model_dump() for w in (lp.words or [])]
-            line_changed = True
-        if "translations" in fields and lp.translations is not None:
-            tr = dict(line_data.get("translations") or {})
-            for k, v in lp.translations.items():
-                if v is None or v == "":
-                    tr.pop(k, None)
-                else:
-                    tr[k] = v
-            line_data["translations"] = tr
-            line_changed = True
-
-        lines[target_idx] = LyricLine.model_validate(line_data)
-        if line_changed:
-            patched_lines += 1
-
-    if needs_sort:
-        lines.sort(key=lambda x: x.start_ms)
-    updated = LyricsDocument.model_validate(
-        {
-            "schema_version": doc.schema_version,
-            "lang": doc.lang,
-            "origin": doc.origin,
-            "lines": [ln.model_dump() for ln in lines],
-        }
-    )
-    if patched_lines > 0 and "lines" not in changed_fields:
-        changed_fields.append("lines")
     if not args.dry_run and changed_fields:
         ws.save_lyrics(args.track_id, updated)
     return {

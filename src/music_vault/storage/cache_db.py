@@ -194,6 +194,41 @@ class LocalCacheDB:
         with self._connect() as conn:
             conn.execute("DELETE FROM tracks WHERE workspace_key=?", (workspace_key,))
 
+    @staticmethod
+    def _inspect_lyrics_flags(workspace: Workspace, track_id: str, lyrics_path: Path) -> tuple[bool, bool]:
+        if not lyrics_path.is_file():
+            return False, False
+        try:
+            doc = workspace.load_lyrics(track_id)
+            return bool(doc.lines), any(bool(ln.ruby) for ln in doc.lines)
+        except Exception:
+            return False, False
+
+    def _sync_track_dir(
+        self,
+        workspace: Workspace,
+        ws_key: str,
+        child: Path,
+        existing: dict[str, float],
+        *,
+        force: bool,
+    ) -> tuple[str | None, bool]:
+        meta_path = child / "meta.json"
+        if not child.is_dir() or not meta_path.is_file():
+            return None, False
+        tid = child.name
+        lp = child / "lyrics.json"
+        mtime = max(meta_path.stat().st_mtime, lp.stat().st_mtime if lp.is_file() else 0.0)
+        if not force and tid in existing and abs(existing[tid] - mtime) < 1e-6:
+            return tid, False
+        try:
+            meta = workspace.load_track_meta(tid)
+        except Exception:
+            return tid, False
+        has_lyrics, has_ruby = self._inspect_lyrics_flags(workspace, tid, lp)
+        self.upsert_track(ws_key, meta, has_lyrics=has_lyrics, has_ruby=has_ruby, meta_mtime=mtime)
+        return tid, True
+
     def sync_workspace(self, workspace: Workspace, force: bool = False) -> dict[str, int]:
         """Incrementally sync workspace track JSON files into local SQLite."""
         ws_key = self.make_workspace_key(workspace.root)
@@ -215,33 +250,11 @@ class LocalCacheDB:
         seen: set[str] = set()
         updated = 0
         for child in tracks_dir.iterdir():
-            if not child.is_dir():
-                continue
-            meta_path = child / "meta.json"
-            if not meta_path.is_file():
-                continue
-            tid = child.name
-            seen.add(tid)
-            lp = child / "lyrics.json"
-            mtime = max(meta_path.stat().st_mtime, lp.stat().st_mtime if lp.is_file() else 0.0)
-            if not force and tid in existing and abs(existing[tid] - mtime) < 1e-6:
-                continue
-            try:
-                meta = workspace.load_track_meta(tid)
-            except Exception:
-                continue
-            has_lyrics = False
-            has_ruby = False
-            if lp.is_file():
-                try:
-                    doc = workspace.load_lyrics(tid)
-                    has_lyrics = bool(doc.lines)
-                    has_ruby = any(bool(ln.ruby) for ln in doc.lines)
-                except Exception:
-                    has_lyrics = False
-                    has_ruby = False
-            self.upsert_track(ws_key, meta, has_lyrics=has_lyrics, has_ruby=has_ruby, meta_mtime=mtime)
-            updated += 1
+            tid, did_update = self._sync_track_dir(workspace, ws_key, child, existing, force=force)
+            if tid is not None:
+                seen.add(tid)
+            if did_update:
+                updated += 1
 
         deleted_ids = set(existing.keys()) - seen
         if deleted_ids:
