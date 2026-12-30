@@ -1,6 +1,6 @@
 [project]
 name = "music-vault"
-version = "0.4.0"
+version = "0.4.1"
 description = "General-purpose offline music library manager, metadata/lyrics editor, and loudness-normalized export compiler"
 readme = "README.md"
 license = "AGPL-3.0-only"
