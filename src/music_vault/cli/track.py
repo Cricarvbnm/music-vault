@@ -10,6 +10,7 @@ from ..audio.ffmpeg_tools import measure_loudness_ebur128, resolve_ffmpeg
 from ..audio.loudness import REPLAYGAIN_STANDARD_LUFS, retarget_loudness_info
 from ..audio.lyrics import compile_lrc, merge_lrc_translations, parse_lrc, read_text_with_fallback
 from ..domain.models import LyricsDocument, TrackMeta
+from ..domain.utils import DEFAULT_RUBY_TEMPLATE
 from ..storage.fs_utils import is_valid_image_bytes
 from .common import (
     EDITABLE_META_FIELDS,
@@ -311,11 +312,19 @@ def _cmd_track_lyrics_import(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def _cmd_track_lyrics_export(args: argparse.Namespace) -> dict[str, Any]:
+    eff_ruby_mode = args.ruby_mode or ("inline" if args.ruby_template is not None else "none")
+    eff_ruby_template = args.ruby_template if args.ruby_template is not None else DEFAULT_RUBY_TEMPLATE
+
     ws = open_workspace(args, sync=False)
     load_track_or_404(ws, args.track_id)
     doc = ws.load_lyrics(args.track_id)
     lrc = compile_lrc(
-        doc, template=args.template, trans_lang=args.trans_lang or "", include_ruby=bool(args.ruby)
+        doc,
+        layout=args.layout,
+        include_translation=not bool(args.no_translation),
+        trans_lang=args.trans_lang or "",
+        ruby_mode=eff_ruby_mode,
+        ruby_template=eff_ruby_template,
     )
     return {"track_id": args.track_id, "lrc": lrc}
 
@@ -495,12 +504,35 @@ def register(sub: Any) -> None:
     p = sub_lyr.add_parser("export", help="Compile structured lyrics to LRC string.")
     p.add_argument("track_id")
     p.add_argument(
-        "--template",
-        choices=("bilingual_same_ts", "original_only", "bilingual_inline"),
-        default="bilingual_same_ts",
+        "--layout",
+        choices=("same_ts", "inline"),
+        default="same_ts",
+        help="Multi-layer layout: same_ts (default) or inline (' / ' separated).",
     )
-    p.add_argument("--trans-lang", dest="trans_lang")
-    p.add_argument("--ruby", action="store_true")
+    p.add_argument(
+        "--no-translation",
+        action="store_true",
+        dest="no_translation",
+        help="Exclude translation lines from exported LRC.",
+    )
+    p.add_argument(
+        "--trans-lang",
+        dest="trans_lang",
+        help="Preferred translation language code (e.g. zh, en).",
+    )
+    p.add_argument(
+        "--ruby-mode",
+        choices=("none", "inline", "separate_line", "reading_only"),
+        default=None,
+        dest="ruby_mode",
+        help="Ruby rendering mode: none (default), inline, separate_line, or reading_only.",
+    )
+    p.add_argument(
+        "--ruby-template",
+        dest="ruby_template",
+        default=None,
+        help="Inline ruby format template using {base} and {reading}, e.g. '{base}[{reading}]'.",
+    )
     p.set_defaults(handler=_cmd_track_lyrics_export)
     p = sub_lyr.add_parser("clear", help="Clear lyrics for a track.")
     p.add_argument("track_id")

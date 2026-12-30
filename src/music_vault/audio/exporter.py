@@ -48,7 +48,13 @@ def _audio_hash(meta: TrackMeta, profile: ExportProfile) -> str:
     )
 
 
-def _tag_hash(meta: TrackMeta, source_name: str, lyrics_text: str | None, profile: ExportProfile) -> str:
+def _tag_hash(
+    meta: TrackMeta,
+    source_name: str,
+    lyrics_text: str | None,
+    profile: ExportProfile,
+    lyrics_lang: str = "",
+) -> str:
     return _hash_obj(
         {
             "title": meta.title,
@@ -65,13 +71,17 @@ def _tag_hash(meta: TrackMeta, source_name: str, lyrics_text: str | None, profil
             "comment": meta.comment,
             "cover_hash": meta.cover_hash,
             "lyrics_text": lyrics_text or "",
+            "lyrics_lang": lyrics_lang,
             "source_name": source_name,
             "include_composers_in_artists": profile.include_composers_in_artists,
             "loudness": profile.loudness,
             "target_lufs": profile.target_lufs if profile.loudness == "replaygain" else None,
             "lyrics_mode": profile.lyrics_mode,
-            "lyrics_template": profile.lyrics_template,
+            "lyrics_layout": profile.lyrics_layout,
+            "lyrics_include_translation": profile.lyrics_include_translation,
             "lyrics_translation_lang": profile.lyrics_translation_lang,
+            "lyrics_ruby_mode": profile.lyrics_ruby_mode,
+            "lyrics_ruby_template": profile.lyrics_ruby_template,
             "path_template": profile.path_template,
             "output_dir": profile.output_dir,
         }
@@ -152,8 +162,11 @@ def export_track(
     lyrics_text = (
         compile_lrc(
             doc,
-            template=profile.lyrics_template,
+            layout=profile.lyrics_layout,
+            include_translation=profile.lyrics_include_translation,
             trans_lang=profile.lyrics_translation_lang,
+            ruby_mode=profile.lyrics_ruby_mode,
+            ruby_template=profile.lyrics_ruby_template,
         )
         if doc.lines
         else None
@@ -161,7 +174,7 @@ def export_track(
     cover_bytes = workspace.load_cover_bytes(meta.cover_hash)
 
     a_hash = _audio_hash(meta, profile)
-    t_hash = _tag_hash(meta, source_name, lyrics_text, profile)
+    t_hash = _tag_hash(meta, source_name, lyrics_text, profile, lyrics_lang=doc.lang)
     target_path = render_export_path(meta, source_name, profile, workspace.root)
     out_fmt = resolve_output_format(meta.source.format, profile)
     handler = get_handler_by_format(out_fmt)
@@ -206,7 +219,9 @@ def export_track(
                     meta.loudness = src_loudness
                     workspace.save_track_meta(meta)
                 tag_loudness = retarget_loudness_info(meta.loudness, profile.target_lufs)
-            handler.write_metadata(tmp_audio, meta, lyrics_text, cover_bytes, tag_loudness, profile)
+            handler.write_metadata(
+                tmp_audio, meta, lyrics_text, cover_bytes, tag_loudness, profile, lyrics_lang=doc.lang
+            )
             shutil.copy2(tmp_audio, target_path)
 
         if prev_path != target_path and prev_path.exists():
@@ -245,7 +260,9 @@ def export_track(
         ):
             meta.loudness = proc_res.source_loudness
             workspace.save_track_meta(meta)
-        handler.write_metadata(tmp_out, meta, lyrics_text, cover_bytes, proc_res.export_loudness, profile)
+        handler.write_metadata(
+            tmp_out, meta, lyrics_text, cover_bytes, proc_res.export_loudness, profile, lyrics_lang=doc.lang
+        )
         shutil.copy2(tmp_out, target_path)
 
     if prev_path is not None and prev_path != target_path and prev_path.exists():

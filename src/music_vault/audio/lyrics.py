@@ -5,8 +5,13 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from ..domain.models import LyricLine, LyricsDocument
-from ..domain.utils import render_ruby_inline
+from ..domain.models import LyricLine, LyricsDocument, LyricsLayout, LyricsRubyMode
+from ..domain.utils import (
+    DEFAULT_RUBY_TEMPLATE,
+    render_ruby_inline,
+    render_ruby_reading,
+    validate_ruby_template,
+)
 
 _TIMESTAMP_RE = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
 _ENCODINGS = ("utf-8-sig", "utf-8", "gb18030", "cp932", "utf-16")
@@ -106,24 +111,45 @@ def _pick_translation(translations: dict[str, str], preferred_lang: str = "") ->
 
 def compile_lrc(
     doc: LyricsDocument,
-    template: str = "bilingual_same_ts",
+    *,
+    layout: LyricsLayout = "same_ts",
+    include_translation: bool = True,
     trans_lang: str = "",
-    include_ruby: bool = False,
+    ruby_mode: LyricsRubyMode = "none",
+    ruby_template: str = DEFAULT_RUBY_TEMPLATE,
+    inline_separator: str = " / ",
 ) -> str:
     """Compile structured LyricsDocument to standard synchronized LRC/SPL text."""
+    if ruby_mode == "inline":
+        validate_ruby_template(ruby_template)
+
     out: list[str] = []
     for line in doc.lines:
         ts = format_timestamp(line.start_ms)
-        main = render_ruby_inline(line.ruby) if (include_ruby and line.ruby) else line.text
-        trans = _pick_translation(line.translations, trans_lang)
-        if template == "original_only" or not trans:
-            out.append(f"{ts}{main}")
-        elif template == "bilingual_inline":
-            out.append(f"{ts}{main} / {trans}")
+        layers: list[str]
+        if ruby_mode == "inline" and line.ruby:
+            layers = [render_ruby_inline(line.ruby, template=ruby_template)]
+        elif ruby_mode == "reading_only" and line.ruby:
+            layers = [render_ruby_reading(line.ruby)]
+        elif ruby_mode == "separate_line":
+            layers = [line.text]
+            if line.ruby:
+                reading = render_ruby_reading(line.ruby)
+                if reading and reading != line.text:
+                    layers.append(reading)
         else:
-            # Default: bilingual_same_ts (widely supported SPL / modern player style)
-            out.append(f"{ts}{main}")
-            out.append(f"{ts}{trans}")
+            layers = [line.text]
+
+        if include_translation:
+            trans = _pick_translation(line.translations, trans_lang)
+            if trans:
+                layers.append(trans)
+
+        if layout == "inline":
+            out.append(f"{ts}{inline_separator.join(layers)}")
+        else:
+            for layer in layers:
+                out.append(f"{ts}{layer}")
     return "\n".join(out)
 
 

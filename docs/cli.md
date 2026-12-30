@@ -55,7 +55,8 @@ music-vault track delete --orphaned --dry-run
 music-vault track lyrics show <track_id>
 music-vault track lyrics set <track_id> lyrics.json
 music-vault track lyrics import <track_id> song.lrc --translation zh=song.zh.lrc --lang ja
-music-vault track lyrics export <track_id> --template bilingual_same_ts --trans-lang zh --ruby
+music-vault track lyrics export <track_id> --layout same_ts --trans-lang zh --ruby-mode inline --ruby-template "{base}({reading})"
+music-vault track lyrics export <track_id> --layout inline --no-translation --ruby-mode separate_line
 music-vault track lyrics clear <track_id>
 
 # Online scraper plugins (source.json; secrets are always masked)
@@ -138,7 +139,8 @@ music-vault track delete --orphaned --dry-run
 music-vault track lyrics show <track_id>
 music-vault track lyrics set <track_id> lyrics.json
 music-vault track lyrics import <track_id> song.lrc --translation zh=song.zh.lrc --lang ja
-music-vault track lyrics export <track_id> --template bilingual_same_ts --trans-lang zh --ruby
+music-vault track lyrics export <track_id> --layout same_ts --trans-lang zh --ruby-mode inline --ruby-template "{base}({reading})"
+music-vault track lyrics export <track_id> --layout inline --no-translation --ruby-mode separate_line
 music-vault track lyrics clear <track_id>
 
 # 在线刮削源（source.json；敏感项永远脱敏）

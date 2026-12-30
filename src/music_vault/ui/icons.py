@@ -92,6 +92,12 @@ _ICON_PATHS: dict[str, str] = {
     "upload": (
         '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/>'
     ),
+    "file_import": (
+        '<path d="M4 20a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v4"/>'
+        '<path d="M14 2v4a2 2 0 0 0 2 2h4"/>'
+        '<path d="M2 14h10"/>'
+        '<path d="M9 11l3 3-3 3"/>'
+    ),
     "copy": (
         '<rect x="9" y="9" width="11" height="11" rx="2"/>'
         '<path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'

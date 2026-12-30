@@ -65,7 +65,33 @@ class AudioFormatHandler(Protocol):
         cover_bytes: bytes | None,
         loudness: LoudnessInfo | None,
         profile: ExportProfile,
+        lyrics_lang: str = "",
     ) -> None: ...
+
+
+_ISO639_2_MAP = {
+    "ja": "jpn",
+    "zh": "zho",
+    "en": "eng",
+    "ko": "kor",
+    "fr": "fra",
+    "de": "deu",
+    "es": "spa",
+    "it": "ita",
+    "pt": "por",
+    "ru": "rus",
+    "vi": "vie",
+    "th": "tha",
+}
+
+
+def _iso639_2_lang(lang: str) -> str:
+    norm = (lang or "").strip().lower().split("-", 1)[0].split("_", 1)[0]
+    if norm in _ISO639_2_MAP:
+        return _ISO639_2_MAP[norm]
+    if len(norm) == 3 and norm.isascii() and norm.isalpha():
+        return norm
+    return "und"
 
 
 def _detect_mime(data: bytes) -> str:
@@ -193,6 +219,7 @@ class MP3FormatHandler:
         cover_bytes: bytes | None,
         loudness: LoudnessInfo | None,
         profile: ExportProfile,
+        lyrics_lang: str = "",
     ) -> None:
         try:
             tags = ID3(str(path))
@@ -255,7 +282,7 @@ class MP3FormatHandler:
         if cover_bytes:
             tags.add(APIC(encoding=3, mime=_detect_mime(cover_bytes), type=3, desc="Cover", data=cover_bytes))
         if lyrics_text and lyrics_text.strip() and profile.lyrics_mode in ("embed", "both"):
-            tags.add(USLT(encoding=3, lang="eng", desc="", text=lyrics_text))
+            tags.add(USLT(encoding=3, lang=_iso639_2_lang(lyrics_lang), desc="", text=lyrics_text))
         if loudness is not None and profile.loudness == "replaygain":
             tags.add(
                 TXXX(encoding=3, desc="REPLAYGAIN_TRACK_GAIN", text=[f"{loudness.track_gain_db:+.2f} dB"])
@@ -348,6 +375,7 @@ class FLACFormatHandler:
         cover_bytes: bytes | None,
         loudness: LoudnessInfo | None,
         profile: ExportProfile,
+        lyrics_lang: str = "",
     ) -> None:
         audio = FLAC(str(path))
         if audio.tags is None:

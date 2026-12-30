@@ -6,7 +6,10 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from .utils import strip_ruby, utc_now_iso
+from .utils import DEFAULT_RUBY_TEMPLATE, strip_ruby, utc_now_iso, validate_ruby_template
+
+LyricsLayout = Literal["same_ts", "inline"]
+LyricsRubyMode = Literal["none", "inline", "separate_line", "reading_only"]
 
 
 class DirectorySource(BaseModel):
@@ -121,8 +124,16 @@ class ExportProfile(BaseModel):
     sample_rate: int | None = None
     include_composers_in_artists: bool = False
     lyrics_mode: Literal["embed", "sidecar", "both", "none"] = "embed"
-    lyrics_template: Literal["bilingual_same_ts", "original_only", "bilingual_inline"] = "bilingual_same_ts"
+    lyrics_layout: LyricsLayout = "same_ts"
+    lyrics_include_translation: bool = True
     lyrics_translation_lang: str = ""
+    lyrics_ruby_mode: LyricsRubyMode = "none"
+    lyrics_ruby_template: str = DEFAULT_RUBY_TEMPLATE
+
+    @field_validator("lyrics_ruby_template")
+    @classmethod
+    def _validate_lyrics_ruby_template(cls, v: str) -> str:
+        return validate_ruby_template(v)
 
     @field_validator("format", mode="before")
     @classmethod
@@ -155,7 +166,6 @@ def default_export_profiles() -> list[ExportProfile]:
             sample_rate=None,
             include_composers_in_artists=False,
             lyrics_mode="embed",
-            lyrics_template="bilingual_same_ts",
             lyrics_translation_lang="",
         ),
         ExportProfile(
@@ -172,7 +182,6 @@ def default_export_profiles() -> list[ExportProfile]:
             sample_rate=None,
             include_composers_in_artists=False,
             lyrics_mode="embed",
-            lyrics_template="bilingual_same_ts",
             lyrics_translation_lang="",
         ),
         ExportProfile(
@@ -189,7 +198,6 @@ def default_export_profiles() -> list[ExportProfile]:
             sample_rate=None,
             include_composers_in_artists=False,
             lyrics_mode="embed",
-            lyrics_template="bilingual_same_ts",
             lyrics_translation_lang="",
         ),
         ExportProfile(

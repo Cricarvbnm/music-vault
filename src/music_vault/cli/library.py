@@ -43,6 +43,7 @@ def _cmd_schema(args: argparse.Namespace) -> dict[str, Any]:
             "target": "lyrics",
             "schema": LyricsDocument.model_json_schema(),
             "notes": {
+                "lang": "Optional ISO 639-1/2 code (e.g. 'ja', 'zh', 'en'); mapped to ID3 USLT language on MP3 export.",
                 "ruby_syntax": "Use {base|reading}, e.g. '{漢字|かんじ}の{歌|うた}'. strip_ruby(ruby) must strictly equal line.text.",
             },
         }
@@ -66,6 +67,14 @@ def _cmd_schema(args: argparse.Namespace) -> dict[str, Any]:
     return {
         "target": "export-profile",
         "schema": ExportProfile.model_json_schema(),
+        "notes": {
+            "lyrics_axes": (
+                "Orthogonal options: lyrics_mode ('embed'|'sidecar'|'both'|'none'), "
+                "lyrics_layout ('same_ts'|'inline'), lyrics_include_translation (bool), "
+                "lyrics_translation_lang (str), lyrics_ruby_mode ('none'|'inline'|'separate_line'|'reading_only'), "
+                "lyrics_ruby_template (uses {base} and {reading}, default '{base}({reading})')."
+            ),
+        },
     }
 
 

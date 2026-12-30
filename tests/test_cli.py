@@ -285,8 +285,51 @@ def test_cli_full_offline_library_and_export_loop(tmp_path: Path, capsys: Any) -
     code, _, err = _run_cli(capsys, g, ["track", "lyrics", "set", tid, str(bad_lyr)])
     assert code == 2 and err["error"]["code"] == "VALIDATION_ERROR"
 
-    code, lrc_out, _ = _run_cli(capsys, g, ["track", "lyrics", "export", tid, "--ruby", "--trans-lang", "zh"])
-    assert code == 0 and "漢字" in lrc_out["lrc"] and "汉字之歌" in lrc_out["lrc"]
+    code, lrc_out, _ = _run_cli(
+        capsys, g, ["track", "lyrics", "export", tid, "--ruby-mode", "inline", "--trans-lang", "zh"]
+    )
+    assert code == 0 and "漢字(かんじ)の歌(うた)" in lrc_out["lrc"] and "汉字之歌" in lrc_out["lrc"]
+
+    code, lrc_orth, _ = _run_cli(
+        capsys,
+        g,
+        [
+            "track",
+            "lyrics",
+            "export",
+            tid,
+            "--layout",
+            "inline",
+            "--ruby-template",
+            "{base}[{reading}]",
+            "--trans-lang",
+            "zh",
+        ],
+    )
+    assert code == 0 and "漢字[かんじ]の歌[うた] / 汉字之歌" in lrc_orth["lrc"]
+
+    code, lrc_sep, _ = _run_cli(
+        capsys,
+        g,
+        ["track", "lyrics", "export", tid, "--ruby-mode", "separate_line", "--no-translation"],
+    )
+    assert code == 0 and lrc_sep["lrc"].splitlines() == ["[00:01.000]漢字の歌", "[00:01.000]かんじのうた"]
+
+    # UTF-8 Japanese JSON via stdin subprocess + UTF-8 BOM JSON file
+    bom_lyr = tmp_path / "bom_lyr.json"
+    bom_lyr.write_text(valid_lyr.read_text(encoding="utf-8"), encoding="utf-8-sig")
+    code, bres, _ = _run_cli(capsys, g, ["track", "lyrics", "set", tid, str(bom_lyr), "--dry-run"])
+    assert code == 0 and bres["line_count"] == 1
+
+    stdin_proc = subprocess.run(
+        [sys.executable, "-m", "music_vault", *g, "track", "lyrics", "set", tid, "-", "--dry-run"],
+        input=valid_lyr.read_bytes(),
+        capture_output=True,
+        check=False,
+    )
+    assert stdin_proc.returncode == 0, stdin_proc.stderr.decode("utf-8", errors="replace")
+    stdin_payload = json.loads(stdin_proc.stdout.decode("utf-8"))
+    assert stdin_payload["lyrics"]["lines"][0]["ruby"] == "{漢字|かんじ}の{歌|うた}"
 
     # Import LRC + translation
     p_lrc = tmp_path / "main.lrc"

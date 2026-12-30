@@ -192,9 +192,69 @@ def test_ui_empty_scan_edit_and_dialogs(tmp_path: Path, monkeypatch):
 
     idx_none_lyr = exp_dlg.lyr_mode_combo.findData("none")
     exp_dlg.lyr_mode_combo.setCurrentIndex(idx_none_lyr)
-    assert not exp_dlg.lyr_tpl_combo.isEnabled()
+    assert not exp_dlg.lyr_ruby_mode_combo.isEnabled()
+    assert not exp_dlg.lyr_trans_chk.isEnabled()
     assert not exp_dlg.lyr_lang_edit.isEnabled()
+    assert not exp_dlg.lyr_layout_combo.isEnabled()
+
+    idx_both_lyr = exp_dlg.lyr_mode_combo.findData("both")
+    exp_dlg.lyr_mode_combo.setCurrentIndex(idx_both_lyr)
+    exp_dlg.lyr_ruby_mode_combo.setCurrentIndex(exp_dlg.lyr_ruby_mode_combo.findData("inline"))
+    assert exp_dlg.lyr_ruby_tpl_combo.isEnabled()
+    exp_dlg.lyr_ruby_tpl_combo.setCurrentText("{base}[{reading}]")
+    assert "春[はる]の風[かぜ]が吹[ふ]く" in exp_dlg.lyr_preview_lbl.text()
     exp_dlg.close()
+
+    # Ruby column round-trip regression: editing unrelated metadata preserves ruby,
+    # editing ruby persists, and mismatched ruby blocks save().
+    from PySide6.QtWidgets import QMessageBox
+
+    from music_vault.domain.models import LyricLine, LyricsDocument
+
+    warnings: list[str] = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda _p, title, text: warnings.append(f"{title}: {text}"))
+    win.workspace.save_lyrics(
+        tid,
+        LyricsDocument(
+            lang="ja",
+            lines=[
+                LyricLine(
+                    start_ms=1000,
+                    end_ms=4000,
+                    text="春の風",
+                    ruby="{春|はる}の{風|かぜ}",
+                    translations={"zh": "春风", "en": "Spring breeze"},
+                )
+            ],
+        ),
+    )
+    win.inspector.load_track(win.workspace, tid)
+    assert win.inspector.ruby_col_btn.isChecked()
+    assert not win.inspector.lyrics_table.isColumnHidden(3)
+    assert win.inspector.lyrics_table.item(0, 3).text() == "{春|はる}の{風|かぜ}"
+    assert "春(はる)の風(かぜ)" in win.inspector.lyrics_preview.toPlainText()
+
+    # Toolbar ordering: 注音 button must appear before '...' overflow button
+    lyr_tab = win.inspector.tabs.widget(1)
+    bar_layout = lyr_tab.layout().itemAt(0).layout()
+    ruby_pos = bar_layout.indexOf(win.inspector.ruby_col_btn)
+    more_pos = bar_layout.indexOf(win.inspector.lyrics_more_btn)
+    assert 0 <= ruby_pos < more_pos
+
+    win.inspector.edit_year.setText("2014")
+    assert win.inspector.save() is True
+    saved_doc = win.workspace.load_lyrics(tid)
+    assert saved_doc.lines[0].ruby == "{春|はる}の{風|かぜ}"
+    assert saved_doc.lines[0].end_ms == 4000
+    assert saved_doc.lines[0].translations["en"] == "Spring breeze"
+
+    win.inspector.lyrics_table.item(0, 3).setText("{春|はる}の{風|かぜ}")
+    assert win.inspector.save() is True
+    assert win.workspace.load_lyrics(tid).lines[0].ruby == "{春|はる}の{風|かぜ}"
+
+    win.inspector.lyrics_table.item(0, 3).setText("{秋|あき}の{風|かぜ}")
+    assert win.inspector.save() is False
+    assert warnings and "注音" in warnings[-1]
 
     set_dlg = SettingsDialog(win.workspace, win.app_settings, parent=win)
     set_dlg.proxy_edit.setText("http://127.0.0.1:7890")

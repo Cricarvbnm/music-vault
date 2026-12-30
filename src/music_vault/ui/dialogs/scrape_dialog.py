@@ -623,7 +623,7 @@ class ScrapeDialog(QDialog):
                 self.lyr_preview.setPlainText(f"获取失败：{trace.error_code} {trace.error_message}")
                 return
             self._active_lyrics_doc = doc
-            self.lyr_preview.setPlainText(compile_lrc(doc, template="bilingual_same_ts"))
+            self.lyr_preview.setPlainText(compile_lrc(doc, layout="same_ts"))
             self.apply_lyr_btn.setEnabled(bool(doc.lines))
             self.merge_lyr_btn.setEnabled(bool(doc.lines))
 

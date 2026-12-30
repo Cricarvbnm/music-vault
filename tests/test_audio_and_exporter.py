@@ -331,3 +331,66 @@ def test_no_ffmpeg_scan_export_and_retag(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="FFmpeg not found"):
         export_track(ws, tid, "portable-mp3")
     assert original.read_bytes() == before
+
+
+def test_export_ruby_mode_template_and_uslt_lang(tmp_path: Path):
+    ffmpeg_exe = resolve_ffmpeg()
+    music = tmp_path / "music"
+    music.mkdir()
+    _gen_sine(ffmpeg_exe, music / "spring.mp3", volume="0.1", sample_rate=44100)
+
+    ws = Workspace(tmp_path / "ws", cache_db=LocalCacheDB(db_path=tmp_path / "db.sqlite3"))
+    src = ws.add_source("JP", music)
+    scan_source(ws, src.id)
+    (tid,) = ws.list_track_ids()
+
+    ws.save_lyrics(
+        tid,
+        LyricsDocument(
+            lang="ja",
+            lines=[
+                LyricLine(
+                    start_ms=1000,
+                    text="春の風",
+                    ruby="{春|はる}の{風|かぜ}",
+                    translations={"zh": "春风"},
+                )
+            ],
+        ),
+    )
+    prof = ExportProfile(
+        id="namida-ruby",
+        name="Namida Ruby",
+        format="original",
+        loudness="none",
+        lyrics_mode="both",
+        lyrics_layout="same_ts",
+        lyrics_include_translation=True,
+        lyrics_translation_lang="zh",
+        lyrics_ruby_mode="inline",
+        lyrics_ruby_template="{base}（{reading}）",
+    )
+    ws.upsert_profile(prof)
+
+    res1 = export_track(ws, tid, "namida-ruby")
+    assert res1["status"] == "exported"
+    mp3_path = Path(res1["output"])
+    lrc_text = mp3_path.with_suffix(".lrc").read_text(encoding="utf-8")
+    assert "春（はる）の風（かぜ）" in lrc_text
+    assert "春风" in lrc_text
+
+    tags = ID3(str(mp3_path))
+    uslt_key = next(k for k in tags.keys() if k.startswith("USLT"))
+    assert tags[uslt_key].lang == "jpn"
+    assert "春（はる）の風（かぜ）" in tags[uslt_key].text
+
+    # Switching ruby mode triggers retag-only fast path
+    ws.upsert_profile(prof.model_copy(update={"lyrics_ruby_mode": "separate_line"}))
+    res2 = export_track(ws, tid, "namida-ruby")
+    assert res2["status"] == "retagged"
+    lrc_sep = mp3_path.with_suffix(".lrc").read_text(encoding="utf-8").splitlines()
+    assert lrc_sep == [
+        "[00:01.000]春の風",
+        "[00:01.000]はるのかぜ",
+        "[00:01.000]春风",
+    ]

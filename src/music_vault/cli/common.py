@@ -53,7 +53,7 @@ class JsonArgumentParser(argparse.ArgumentParser):
 
 
 def configure_utf8_stdio() -> None:
-    for stream in (sys.stdout, sys.stderr):
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
         reconfigure = getattr(stream, "reconfigure", None)
         if callable(reconfigure):
             try:
@@ -79,11 +79,12 @@ def read_json_arg(spec: str) -> Any:
         if not path.is_file():
             raise CliError("VALIDATION_ERROR", f"JSON file not found: {spec}", exit_code=2)
         try:
-            raw = path.read_text(encoding="utf-8")
+            raw = path.read_text(encoding="utf-8-sig")
         except OSError as exc:
             raise CliError(
                 "VALIDATION_ERROR", f"Failed to read JSON file {spec}: {exc}", exit_code=2
             ) from exc
+    raw = raw.lstrip("\ufeff")
     try:
         return json.loads(raw)
     except json.JSONDecodeError as exc:

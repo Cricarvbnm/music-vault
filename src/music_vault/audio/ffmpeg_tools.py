@@ -214,7 +214,7 @@ def _transcode_2pass_loudnorm(
 
 
 def resolve_output_format(src_fmt: str, profile: ExportProfile) -> str:
-    if profile.format in ("original", "passthrough"):
+    if profile.format == "original":
         return src_fmt
     if profile.format == "mp3-v0":
         return "mp3"

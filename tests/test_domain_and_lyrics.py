@@ -6,13 +6,15 @@ import pytest
 from pydantic import ValidationError
 
 from music_vault.audio.lyrics import compile_lrc, parse_lrc, read_text_with_fallback
-from music_vault.domain.models import LyricLine
+from music_vault.domain.models import ExportProfile, LyricLine, LyricsDocument
 from music_vault.domain.utils import (
     format_duration,
     render_ruby_inline,
+    render_ruby_reading,
     sanitize_filename,
     split_multi_value,
     strip_ruby,
+    validate_ruby_template,
 )
 
 
@@ -25,6 +27,19 @@ def test_ruby_validation_and_helpers():
     )
     assert strip_ruby(line.ruby or "") == line.text
     assert render_ruby_inline(line.ruby or "") == "世界(せかい)と未来(みらい)"
+    assert (
+        render_ruby_inline(line.ruby or "", template="{base}（{reading}）")
+        == "世界（せかい）と未来（みらい）"
+    )
+    assert render_ruby_inline(line.ruby or "", template="{base}[{reading}]") == "世界[せかい]と未来[みらい]"
+    assert render_ruby_reading(line.ruby or "") == "せかいとみらい"
+
+    with pytest.raises(ValueError, match="reading"):
+        validate_ruby_template("{base}")
+    with pytest.raises(ValueError, match="empty"):
+        validate_ruby_template("   ")
+    with pytest.raises(ValueError, match="placeholders"):
+        validate_ruby_template("{unknown}")
 
     with pytest.raises(ValidationError):
         LyricLine(start_ms=100, text="世界", ruby="{地球|ちきゅう}")
@@ -55,9 +70,74 @@ def test_gb18030_and_plain_text_lyrics(tmp_path: Path):
 def test_multilang_compile_lrc():
     doc = parse_lrc("[00:01.00]Original\n[00:01.00]Translation EN\n", default_trans_lang="en")
     doc.lines[0].translations["zh"] = "中文译文"
-    assert compile_lrc(doc, template="bilingual_same_ts", trans_lang="en").splitlines() == [
+    assert compile_lrc(doc, layout="same_ts", trans_lang="en").splitlines() == [
         "[00:01.000]Original",
         "[00:01.000]Translation EN",
     ]
-    assert compile_lrc(doc, template="bilingual_inline", trans_lang="zh") == "[00:01.000]Original / 中文译文"
-    assert compile_lrc(doc, template="original_only", trans_lang="zh") == "[00:01.000]Original"
+    assert compile_lrc(doc, layout="inline", trans_lang="zh") == "[00:01.000]Original / 中文译文"
+    assert compile_lrc(doc, include_translation=False, trans_lang="zh") == "[00:01.000]Original"
+
+
+def test_orthogonal_compile_lrc():
+    doc = LyricsDocument(
+        lang="ja",
+        lines=[
+            LyricLine(
+                start_ms=12_340,
+                text="春の風が吹く",
+                ruby="{春|はる}の{風|かぜ}が{吹|ふ}く",
+                translations={"zh": "春风吹拂"},
+            ),
+            LyricLine(
+                start_ms=15_000,
+                text="あぁ",
+                ruby="あぁ",
+                translations={"zh": "啊"},
+            ),
+        ],
+    )
+
+    assert compile_lrc(
+        doc,
+        layout="same_ts",
+        include_translation=True,
+        trans_lang="zh",
+        ruby_mode="inline",
+        ruby_template="{base}[{reading}]",
+    ).splitlines() == [
+        "[00:12.340]春[はる]の風[かぜ]が吹[ふ]く",
+        "[00:12.340]春风吹拂",
+        "[00:15.000]あぁ",
+        "[00:15.000]啊",
+    ]
+
+    # separate_line emits 3 layers for kanji line and avoids duplicating pure-kana line
+    assert compile_lrc(
+        doc,
+        layout="same_ts",
+        include_translation=True,
+        trans_lang="zh",
+        ruby_mode="separate_line",
+    ).splitlines() == [
+        "[00:12.340]春の風が吹く",
+        "[00:12.340]はるのかぜがふく",
+        "[00:12.340]春风吹拂",
+        "[00:15.000]あぁ",
+        "[00:15.000]啊",
+    ]
+
+    assert compile_lrc(
+        doc,
+        layout="inline",
+        include_translation=True,
+        trans_lang="zh",
+        ruby_mode="reading_only",
+    ).splitlines() == [
+        "[00:12.340]はるのかぜがふく / 春风吹拂",
+        "[00:15.000]あぁ / 啊",
+    ]
+
+    p_custom = ExportProfile(id="p1", name="P1", lyrics_ruby_template="{base}[{reading}]")
+    assert p_custom.lyrics_ruby_template == "{base}[{reading}]"
+    with pytest.raises(ValidationError):
+        ExportProfile(id="p2", name="P2", lyrics_ruby_template="{base}")

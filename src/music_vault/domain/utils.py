@@ -8,6 +8,14 @@ from datetime import datetime, timezone
 
 _RUBY_RE = re.compile(r"\{([^|{}]+)\|([^{}]+)\}")
 
+DEFAULT_RUBY_TEMPLATE = "{base}({reading})"
+RUBY_TEMPLATE_PRESETS: tuple[tuple[str, str], ...] = (
+    ("半角括号 · 漢字(かな)", "{base}({reading})"),
+    ("全角括号 · 漢字（かな）", "{base}（{reading}）"),
+    ("方括号 · 漢字[かな]", "{base}[{reading}]"),
+    ("空格分隔 · 漢字 かな", "{base} {reading}"),
+)
+
 _FILENAME_MAP = str.maketrans(
     {
         "?": "？",
@@ -36,9 +44,33 @@ def strip_ruby(text: str) -> str:
     return _RUBY_RE.sub(r"\1", text)
 
 
-def render_ruby_inline(text: str) -> str:
-    """Render {base|reading} as base(reading) for players without native ruby."""
-    return _RUBY_RE.sub(r"\1(\2)", text)
+def render_ruby_reading(text: str) -> str:
+    """Render {base|reading} leaving only the reading text."""
+    return _RUBY_RE.sub(lambda m: m.group(2), text)
+
+
+def validate_ruby_template(template: str) -> str:
+    """Validate an inline ruby format template supporting {base} and {reading}."""
+    if not template or not template.strip():
+        raise ValueError("Invalid ruby_template: template cannot be empty.")
+    try:
+        r1 = template.format(base="漢", reading="かん")
+        r2 = template.format(base="漢", reading="がく")
+    except (KeyError, ValueError, IndexError) as exc:
+        raise ValueError(
+            f"Invalid ruby_template {template!r}: only {{base}} and {{reading}} placeholders are supported ({exc})."
+        ) from exc
+    if not r1.strip():
+        raise ValueError(f"Invalid ruby_template {template!r}: rendered output cannot be empty.")
+    if r1 == r2:
+        raise ValueError(f"Invalid ruby_template {template!r}: template must include {{reading}}.")
+    return template
+
+
+def render_ruby_inline(text: str, template: str = DEFAULT_RUBY_TEMPLATE) -> str:
+    """Render {base|reading} using a customizable template (default: base(reading))."""
+    validate_ruby_template(template)
+    return _RUBY_RE.sub(lambda m: template.format(base=m.group(1), reading=m.group(2)), text)
 
 
 def sanitize_filename(name: str, max_len: int = 180) -> str:
