@@ -494,7 +494,7 @@ def test_ipv6_cidr_no_proxy_works_without_env_tampering(tmp_path: Path, monkeypa
 
 
 def test_search_for_track_artist_first_and_fast_source_fallback(tmp_path: Path):
-    log_path = tmp_path / "calls.jsonl"
+    log_paths = [tmp_path / f"{tag}.jsonl" for tag in ("fast", "slow")]
     reg = SourceRegistry(sources_dir=tmp_path / "sources", secrets_path=tmp_path / "secrets.json")
     for builtin_id in ("builtin.musicbrainz", "builtin.itunes", "builtin.lrclib"):
         reg.set_enabled(builtin_id, False)
@@ -502,7 +502,7 @@ def test_search_for_track_artist_first_and_fast_source_fallback(tmp_path: Path):
     script = f"""
 import json, sys
 from pathlib import Path
-log = Path({str(log_path)!r})
+log = Path({str(tmp_path)!r}) / (sys.argv[1] + ".jsonl")
 req = json.loads(sys.stdin.readline())
 sid = req["action"]
 p = req.get("payload") or {{}}
@@ -551,9 +551,13 @@ print(json.dumps({{"id": req["id"], "ok": True, "result": res}}, ensure_ascii=Fa
     meta_loc = _make_track(ws, "trk_loc", title="LocalizedSong", artists=["中文译名"])
 
     def _read_calls() -> list[dict]:
-        if not log_path.is_file():
-            return []
-        return [json.loads(ln) for ln in log_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        # Concurrent writers need separate files on Windows.
+        calls = []
+        for path in log_paths:
+            if path.is_file():
+                calls.extend(json.loads(line) for line in path.read_text(encoding="utf-8").splitlines())
+                path.unlink()
+        return calls
 
     with SourceRunner() as runner:
         # 1. Strong hit on primary title+artist -> NO fallback call
@@ -561,7 +565,6 @@ print(json.dumps({{"id": req["id"], "ok": True, "result": res}}, ensure_ascii=Fa
         assert len(mc) == 1 and mc[0].id == "exact_1"
         calls = _read_calls()
         assert all(c["artist"] == "ExactArtist" for c in calls)
-        log_path.unlink(missing_ok=True)
 
         # 2. Localized artist returns 0 hits -> fallback runs ONLY on fast source (rateLimitMs == 0)
         mc2, _ = search_metadata_for_track(reg, runner, meta_loc)
@@ -569,14 +572,12 @@ print(json.dumps({{"id": req["id"], "ok": True, "result": res}}, ensure_ascii=Fa
         calls = _read_calls()
         fb_calls = [c for c in calls if c["artist"] == ""]
         assert len(fb_calls) == 1 and fb_calls[0]["src"] == "fast"
-        log_path.unlink(missing_ok=True)
 
         lc2, _ = search_lyrics_for_track(reg, runner, meta_loc)
         assert len(lc2) == 1 and lc2[0].id == "fb_1"
         calls = _read_calls()
         fb_calls = [c for c in calls if c["artist"] == ""]
         assert len(fb_calls) == 1 and fb_calls[0]["src"] == "fast"
-        log_path.unlink(missing_ok=True)
 
         # 3. Explicit artist="" performs title-only directly (no second call)
         mc3, _ = search_metadata_for_track(reg, runner, meta_loc, artist="")

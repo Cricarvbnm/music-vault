@@ -63,7 +63,7 @@ def _pick_best_release(
 
 
 def _make_session(context: dict[str, Any]) -> requests.Session:
-    ua = context.get("userAgent") or "music-vault/0.3.0 (https://github.com/music-vault)"
+    ua = context.get("userAgent") or "music-vault (https://github.com/Cricarvbnm/music-vault)"
     session = requests.Session()
     session.headers.update({"User-Agent": ua, "Accept": "application/json"})
     proxy = (context.get("proxyUrl") or "").strip()

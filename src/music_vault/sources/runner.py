@@ -12,9 +12,11 @@ import uuid
 from collections import deque
 from typing import Any
 
+from music_vault import __version__
+
 from .models import InstalledSource, SourceExecutionTrace
 
-APP_USER_AGENT = "music-vault/0.3.0 (https://github.com/music-vault)"
+APP_USER_AGENT = f"music-vault/{__version__} (https://github.com/Cricarvbnm/music-vault)"
 
 
 class _PersistentProcess:
@@ -23,7 +25,7 @@ class _PersistentProcess:
     def __init__(self, proc: subprocess.Popen[str]) -> None:
         self.proc = proc
         self.lock = threading.Lock()
-        self.stderr_lock = threading.Lock()
+        self.stderr_lock = threading.Condition()
         self.stderr_lines: deque[str] = deque(maxlen=500)
         self._stderr_total = 0
         self._stderr_thread = threading.Thread(target=self._drain_stderr, daemon=True)
@@ -40,6 +42,7 @@ class _PersistentProcess:
                 with self.stderr_lock:
                     self.stderr_lines.append(line)
                     self._stderr_total += 1
+                    self.stderr_lock.notify_all()
         except Exception:
             pass
 
@@ -47,8 +50,11 @@ class _PersistentProcess:
         with self.stderr_lock:
             return self._stderr_total
 
-    def stderr_since(self, mark: int) -> list[str]:
+    def stderr_since(self, mark: int, *, wait: bool = False) -> list[str]:
         with self.stderr_lock:
+            # stdout and stderr drain independently. Bound the wait for quiet sources.
+            if wait:
+                self.stderr_lock.wait_for(lambda: self._stderr_total > mark, timeout=0.02)
             delta = self._stderr_total - mark
             if delta <= 0:
                 return []
@@ -353,7 +359,7 @@ class SourceRunner:
             # For one-shot sources, close cleanly after receiving response
             if not persistent:
                 session.terminate_safely()
-            logs = session.stderr_since(stderr_mark)
+            logs = session.stderr_since(stderr_mark, wait=persistent)
 
         try:
             resp = json.loads(line.strip())
