@@ -43,25 +43,15 @@ class AudioProcessResult:
 
 
 def resolve_ffmpeg(configured_path: str | None = None) -> str:
-    """Resolve ffmpeg binary: explicit config -> PATH -> imageio-ffmpeg bundled exe."""
-    if configured_path:
-        p = Path(configured_path)
-        if p.is_file():
-            return str(p)
-        found = shutil.which(configured_path)
-        if found:
-            return found
-    system_ffmpeg = shutil.which("ffmpeg")
-    if system_ffmpeg:
-        return system_ffmpeg
-    try:
-        import imageio_ffmpeg
-
-        return imageio_ffmpeg.get_ffmpeg_exe()
-    except Exception as exc:
-        raise RuntimeError(
-            "ffmpeg not found. Configure ffmpeg_path in Settings, install ffmpeg on PATH, or keep imageio-ffmpeg installed."
-        ) from exc
+    """Use the workspace override or search PATH only when it is unset."""
+    command = configured_path or "ffmpeg"
+    found = shutil.which(command)
+    if found:
+        return found
+    raise RuntimeError(
+        "FFmpeg not found. 请在设置中指定 FFmpeg 可执行文件，或将其加入 PATH 后重启。"
+        "无需转码时可选择原格式并关闭响度处理。"
+    )
 
 
 def _run_ffmpeg(cmd: list[str]) -> subprocess.CompletedProcess[str]:
@@ -238,7 +228,7 @@ def process_audio_to_local(
     dst_local: Path,
     src_fmt: str,
     profile: ExportProfile,
-    ffmpeg_exe: str,
+    ffmpeg_path: str | None,
     *,
     cached_source_loudness: LoudnessInfo | None = None,
     src_sample_rate: int | None = None,
@@ -281,7 +271,7 @@ def process_audio_to_local(
                 source_loudness = retarget_loudness_info(cached_source_loudness, REPLAYGAIN_STANDARD_LUFS)
             else:
                 source_loudness = measure_loudness_ebur128(
-                    tmp_src, ffmpeg_exe, target_lufs=REPLAYGAIN_STANDARD_LUFS
+                    tmp_src, resolve_ffmpeg(ffmpeg_path), target_lufs=REPLAYGAIN_STANDARD_LUFS
                 )
 
         if profile.loudness == "bake":
@@ -296,11 +286,16 @@ def process_audio_to_local(
                     shutil.copy2(tmp_src, dst_local)
                     reencoded = False
                 elif bake_plan.skipped_noop:
-                    _transcode_plain(tmp_src, dst_local, out_fmt, codec_sr, ffmpeg_exe)
+                    _transcode_plain(tmp_src, dst_local, out_fmt, codec_sr, resolve_ffmpeg(ffmpeg_path))
                     reencoded = True
                 else:
                     _transcode_linear_gain(
-                        tmp_src, dst_local, out_fmt, bake_plan.applied_gain_db, codec_sr, ffmpeg_exe
+                        tmp_src,
+                        dst_local,
+                        out_fmt,
+                        bake_plan.applied_gain_db,
+                        codec_sr,
+                        resolve_ffmpeg(ffmpeg_path),
                     )
                     reencoded = True
             else:
@@ -317,7 +312,7 @@ def process_audio_to_local(
                     profile,
                     fallback_source_loudness=source_loudness,
                     target_sample_rate=loudnorm_sr,
-                    ffmpeg_exe=ffmpeg_exe,
+                    ffmpeg_exe=resolve_ffmpeg(ffmpeg_path),
                 )
                 reencoded = True
             export_loudness = None
@@ -326,14 +321,14 @@ def process_audio_to_local(
                 shutil.copy2(tmp_src, dst_local)
                 reencoded = False
             else:
-                _transcode_plain(tmp_src, dst_local, out_fmt, codec_sr, ffmpeg_exe)
+                _transcode_plain(tmp_src, dst_local, out_fmt, codec_sr, resolve_ffmpeg(ffmpeg_path))
                 reencoded = True
 
             if profile.loudness == "replaygain":
                 if reencoded:
                     export_loudness = measure_loudness_ebur128(
                         dst_local,
-                        ffmpeg_exe,
+                        resolve_ffmpeg(ffmpeg_path),
                         target_lufs=profile.target_lufs,
                     )
                 else:

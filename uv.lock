@@ -165,7 +165,6 @@ name = "music-vault"
 version = "0.4.0"
 source = { editable = "." }
 dependencies = [
-    { name = "imageio-ffmpeg" },
     { name = "mutagen" },
     { name = "pydantic" },
     { name = "pyside6-essentials" },
@@ -174,6 +173,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "imageio-ffmpeg" },
     { name = "pre-commit" },
     { name = "pytest" },
     { name = "ruff" },
@@ -182,7 +182,6 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "imageio-ffmpeg", specifier = ">=0.5" },
     { name = "mutagen", specifier = ">=1.47" },
     { name = "pydantic", specifier = ">=2.7" },
     { name = "pyside6-essentials", specifier = ">=6.7" },
@@ -191,6 +190,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "imageio-ffmpeg", specifier = ">=0.5" },
     { name = "pre-commit", specifier = ">=4.0" },
     { name = "pytest", specifier = ">=8.0" },
     { name = "ruff", specifier = ">=0.17.8" },

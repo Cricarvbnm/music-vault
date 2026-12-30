@@ -192,6 +192,12 @@ def default_export_profiles() -> list[ExportProfile]:
             lyrics_template="bilingual_same_ts",
             lyrics_translation_lang="",
         ),
+        ExportProfile(
+            id="original-copy",
+            name="原格式副本 · 无需 FFmpeg",
+            format="original",
+            loudness="none",
+        ),
     ]
 
 

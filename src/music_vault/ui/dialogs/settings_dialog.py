@@ -99,7 +99,7 @@ class SettingsDialog(QDialog):
         ff_row = QHBoxLayout()
         ff_row.setSpacing(6)
         self.ff_edit = QLineEdit(self.cfg.ffmpeg_path or "")
-        self.ff_edit.setPlaceholderText("留空自动使用系统 PATH 或内置 FFmpeg")
+        self.ff_edit.setPlaceholderText("可选，留空从系统 PATH 查找（转码、测量响度时需要）")
         ff_btn = QPushButton("浏览...")
         ff_btn.clicked.connect(self._browse_ffmpeg)
         ff_row.addWidget(self.ff_edit, 1)

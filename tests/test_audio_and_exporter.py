@@ -3,6 +3,7 @@
 import subprocess
 from pathlib import Path
 
+import pytest
 from mutagen.flac import FLAC
 from mutagen.id3 import ID3
 from mutagen.mp3 import MP3
@@ -22,6 +23,14 @@ from music_vault.domain.models import ExportProfile, LyricLine, LyricsDocument
 from music_vault.storage.cache_db import LocalCacheDB
 from music_vault.storage.scanner import scan_source
 from music_vault.storage.workspace import Workspace
+
+
+def test_external_ffmpeg_lookup(monkeypatch):
+    monkeypatch.setattr("shutil.which", lambda name: {"ffmpeg": "system", "custom": "override"}.get(name))
+    assert resolve_ffmpeg("custom") == "override"
+    assert resolve_ffmpeg() == "system"
+    with pytest.raises(RuntimeError, match="FFmpeg not found"):
+        resolve_ffmpeg("missing")
 
 
 def _gen_sine(
@@ -300,3 +309,25 @@ def test_full_metadata_loudness_lyrics_modes_and_incremental_export(tmp_path: Pa
     ln_flac = FLAC(res_ln["output"])
     assert ln_flac.info.sample_rate == 48000
     assert "replaygain_track_gain" not in (ln_flac.tags or {})
+
+
+def test_no_ffmpeg_scan_export_and_retag(tmp_path, monkeypatch):
+    music = tmp_path / "music"
+    music.mkdir()
+    original = music / "tone.flac"
+    _gen_sine(resolve_ffmpeg(), original)
+    before = original.read_bytes()
+    monkeypatch.setenv("PATH", "")
+    ws = Workspace(tmp_path / "ws", cache_db=LocalCacheDB(tmp_path / "db.sqlite3"))
+    src = ws.add_source("test", music)
+    scan_source(ws, src.id)
+    (tid,) = ws.list_track_ids()
+    result = export_track(ws, tid, "original-copy")
+    assert Path(result["output"]).is_file()
+    meta = ws.load_track_meta(tid)
+    meta.album = "Edited"
+    ws.save_track_meta(meta)
+    assert export_track(ws, tid, "original-copy")["status"] == "retagged"
+    with pytest.raises(RuntimeError, match="FFmpeg not found"):
+        export_track(ws, tid, "portable-mp3")
+    assert original.read_bytes() == before

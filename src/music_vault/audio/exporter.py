@@ -183,7 +183,6 @@ def export_track(
         return {"track_id": track_id, "status": "skipped", "output": str(target_path), "title": meta.title}
 
     target_path.parent.mkdir(parents=True, exist_ok=True)
-    ffmpeg_exe = resolve_ffmpeg(cfg.ffmpeg_path)
 
     # Retag-only fast path (never re-encodes audio)
     if (
@@ -201,7 +200,7 @@ def export_track(
                 if meta.loudness is None or meta.loudness.reference_lufs != REPLAYGAIN_STANDARD_LUFS:
                     src_loudness = measure_loudness_ebur128(
                         src_path,
-                        ffmpeg_exe,
+                        resolve_ffmpeg(cfg.ffmpeg_path),
                         target_lufs=REPLAYGAIN_STANDARD_LUFS,
                     )
                     meta.loudness = src_loudness
@@ -237,7 +236,7 @@ def export_track(
             dst_local=tmp_out,
             src_fmt=meta.source.format,
             profile=profile,
-            ffmpeg_exe=ffmpeg_exe,
+            ffmpeg_path=cfg.ffmpeg_path,
             cached_source_loudness=meta.loudness,
             src_sample_rate=meta.source.sample_rate,
         )

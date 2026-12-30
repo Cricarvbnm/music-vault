@@ -10,7 +10,6 @@ dependencies = [
     "PySide6-Essentials>=6.7",
     "pydantic>=2.7",
     "mutagen>=1.47",
-    "imageio-ffmpeg>=0.5",
     "requests[socks]>=2.32",
 ]
 
@@ -20,6 +19,7 @@ Issues = "https://github.com/Cricarvbnm/music-vault/issues"
 
 [dependency-groups]
 dev = [
+    "imageio-ffmpeg>=0.5",  # Test fixture generator only
     "pre-commit>=4.0",
     "pytest>=8.0",
     "ruff>=0.17.8",

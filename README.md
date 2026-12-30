@@ -33,6 +33,10 @@ uv run --no-dev music-vault gui
 3. Open **导出配置**, choose an output folder separate from your originals, and configure format, loudness, and lyrics options.
 4. Export a single track to verify playback, then batch export.
 
+## Optional FFmpeg
+
+FFmpeg is not bundled. Scanning, editing, and original-format copies with loudness disabled work without it. For transcoding, resampling, or loudness processing, [install FFmpeg](https://ffmpeg.org/download.html) separately and either add it to `PATH` or select the executable in Settings.
+
 ## CLI Examples
 
 ```bash
