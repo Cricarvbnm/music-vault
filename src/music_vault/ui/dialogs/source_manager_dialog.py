@@ -361,6 +361,35 @@ class SourceManagerDialog(QDialog):
         self.remove_btn.setEnabled(not src.builtin)
         self._rebuild_settings_form(src)
 
+    @staticmethod
+    def _build_setting_widget(sdef: SourceSettingDef, val: Any) -> QWidget:
+        if sdef.type == "boolean":
+            cb = QCheckBox(sdef.description or "")
+            cb.setChecked(bool(val))
+            return cb
+        if sdef.type == "select":
+            combo = QComboBox()
+            combo.addItems(sdef.options)
+            cur = str(val or "")
+            if cur and combo.findText(cur) < 0:
+                combo.addItem(cur)
+            combo.setCurrentText(cur)
+            return combo
+        if sdef.type == "number":
+            sp = QSpinBox()
+            sp.setRange(-100000, 100000)
+            try:
+                sp.setValue(int(val or 0))
+            except (TypeError, ValueError):
+                sp.setValue(0)
+            return sp
+        le = QLineEdit(str(val or ""))
+        if sdef.is_secret:
+            le.setEchoMode(QLineEdit.EchoMode.Password)
+        if sdef.description:
+            le.setPlaceholderText(sdef.description)
+        return le
+
     def _rebuild_settings_form(self, src: InstalledSource | None) -> None:
         while self.settings_form.rowCount() > 0:
             self.settings_form.removeRow(0)
@@ -374,35 +403,7 @@ class SourceManagerDialog(QDialog):
         self.settings_card.setVisible(True)
         effective = self.registry.get_effective_settings(src.manifest.id)
         for sdef in src.manifest.settings:
-            val = effective.get(sdef.key, sdef.default)
-            widget: QWidget
-            if sdef.type == "boolean":
-                cb = QCheckBox(sdef.description or "")
-                cb.setChecked(bool(val))
-                widget = cb
-            elif sdef.type == "select":
-                combo = QComboBox()
-                combo.addItems(sdef.options)
-                cur = str(val or "")
-                if cur and combo.findText(cur) < 0:
-                    combo.addItem(cur)
-                combo.setCurrentText(cur)
-                widget = combo
-            elif sdef.type == "number":
-                sp = QSpinBox()
-                sp.setRange(-100000, 100000)
-                try:
-                    sp.setValue(int(val or 0))
-                except (TypeError, ValueError):
-                    sp.setValue(0)
-                widget = sp
-            else:
-                le = QLineEdit(str(val or ""))
-                if sdef.is_secret:
-                    le.setEchoMode(QLineEdit.EchoMode.Password)
-                if sdef.description:
-                    le.setPlaceholderText(sdef.description)
-                widget = le
+            widget = self._build_setting_widget(sdef, effective.get(sdef.key, sdef.default))
             label_text = f"{sdef.label} (敏感项)" if sdef.is_secret else sdef.label
             self.settings_form.addRow(label_text, widget)
             self._setting_widgets[sdef.key] = (sdef, widget)
@@ -501,74 +502,76 @@ class SourceManagerDialog(QDialog):
         self.dbg_status.style().polish(self.dbg_status)
 
     # ---- Debugger ----
-    def _on_run_debug(self) -> None:
-        sid = str(self.dbg_source_combo.currentData() or "")
-        src = self.registry.get_source(sid)
-        if not src:
-            return
-        action = self.dbg_action_combo.currentText()
+    def _build_debug_payload(self) -> dict[str, Any] | None:
         raw_custom = self.dbg_custom_payload.toPlainText().strip()
         if raw_custom:
             try:
                 payload = json.loads(raw_custom)
                 if not isinstance(payload, dict):
                     raise ValueError("JSON payload 必须是一个对象 ({...})")
+                return payload
             except Exception as exc:
                 QMessageBox.warning(self, "JSON 格式错误", str(exc))
-                return
-        else:
-            title = self.dbg_title.text().strip()
-            artist = self.dbg_artist.text().strip()
-            album = self.dbg_album.text().strip()
-            payload = {
-                "title": title,
-                "artist": artist,
-                "artists": [artist] if artist else [],
-                "album": album,
-                "durationMs": None,
-                "keyword": " ".join(p for p in (title, artist) if p).strip(),
-            }
+                return None
 
+        title = self.dbg_title.text().strip()
+        artist = self.dbg_artist.text().strip()
+        album = self.dbg_album.text().strip()
+        return {
+            "title": title,
+            "artist": artist,
+            "artists": [artist] if artist else [],
+            "album": album,
+            "durationMs": None,
+            "keyword": " ".join(p for p in (title, artist) if p).strip(),
+        }
+
+    def _finish_debug_worker(self, worker: WorkerThread) -> None:
+        if worker in self._workers:
+            self._workers.remove(worker)
+        self.dbg_run_btn.setEnabled(True)
+
+    def _render_debug_trace(self, worker: WorkerThread, trace: SourceExecutionTrace) -> None:
+        self._finish_debug_worker(worker)
+        if trace.ok:
+            self._set_dbg_status(f"成功 · {trace.elapsed_ms} ms", "statusOkPill")
+            self.dbg_result.setPlainText(json.dumps(trace.result, ensure_ascii=False, indent=2))
+        else:
+            self._set_dbg_status(f"失败 ({trace.error_code}) · {trace.elapsed_ms} ms", "statusErrPill")
+            self.dbg_result.setPlainText(
+                json.dumps(
+                    {"error_code": trace.error_code, "error_message": trace.error_message},
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+        self.dbg_stderr.setPlainText("\n".join(trace.stderr_logs))
+
+    def _render_debug_error(self, worker: WorkerThread, msg: str) -> None:
+        self._finish_debug_worker(worker)
+        self._set_dbg_status("执行异常", "statusErrPill")
+        self.dbg_stderr.setPlainText(msg)
+
+    def _on_run_debug(self) -> None:
+        sid = str(self.dbg_source_combo.currentData() or "")
+        src = self.registry.get_source(sid)
+        if not src:
+            return
+        payload = self._build_debug_payload()
+        if payload is None:
+            return
+
+        action = self.dbg_action_combo.currentText()
         self.dbg_run_btn.setEnabled(False)
         self._set_dbg_status(f"正在运行 {sid} -> {action}...", "statusWarnPill")
         self.dbg_result.clear()
         self.dbg_stderr.clear()
         settings = self.registry.get_effective_settings(sid)
 
-        def _work() -> SourceExecutionTrace:
-            return self.runner.invoke(src, action, payload, settings=settings)
-
-        worker = WorkerThread(_work)
+        worker = WorkerThread(lambda: self.runner.invoke(src, action, payload, settings=settings))
         self._workers.append(worker)
-
-        def _cleanup() -> None:
-            if worker in self._workers:
-                self._workers.remove(worker)
-            self.dbg_run_btn.setEnabled(True)
-
-        def _ok(trace: SourceExecutionTrace) -> None:
-            _cleanup()
-            if trace.ok:
-                self._set_dbg_status(f"成功 · {trace.elapsed_ms} ms", "statusOkPill")
-                self.dbg_result.setPlainText(json.dumps(trace.result, ensure_ascii=False, indent=2))
-            else:
-                self._set_dbg_status(f"失败 ({trace.error_code}) · {trace.elapsed_ms} ms", "statusErrPill")
-                self.dbg_result.setPlainText(
-                    json.dumps(
-                        {"error_code": trace.error_code, "error_message": trace.error_message},
-                        ensure_ascii=False,
-                        indent=2,
-                    )
-                )
-            self.dbg_stderr.setPlainText("\n".join(trace.stderr_logs))
-
-        def _err(msg: str) -> None:
-            _cleanup()
-            self._set_dbg_status("执行异常", "statusErrPill")
-            self.dbg_stderr.setPlainText(msg)
-
-        worker.finished_ok.connect(_ok)
-        worker.failed.connect(_err)
+        worker.finished_ok.connect(lambda trace: self._render_debug_trace(worker, trace))
+        worker.failed.connect(lambda msg: self._render_debug_error(worker, msg))
         worker.start()
 
     def closeEvent(self, event) -> None:  # noqa: N802

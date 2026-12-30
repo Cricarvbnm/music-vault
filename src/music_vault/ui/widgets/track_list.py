@@ -371,35 +371,39 @@ class TrackListPanel(QWidget):
         menu = QMenu(self)
         if len(selected) == 1:
             tid = selected[0]
-            act_meta = menu.addAction(make_icon("sparkles", "#93c5fd", 14), "在线刮削元数据...")
-            act_lyr = menu.addAction(make_icon("file_text_off", "#93c5fd", 14), "在线搜索歌词...")
-            act_exp = menu.addAction(make_icon("download", "#cbd5e1", 14), "导出此曲目...")
-            act_open = menu.addAction(make_icon("folder_open", "#cbd5e1", 14), "打开所在文件夹")
+            actions = {
+                menu.addAction(make_icon("sparkles", "#93c5fd", 14), "在线刮削元数据..."): lambda: (
+                    self.scrape_metadata_requested.emit(tid)
+                ),
+                menu.addAction(make_icon("file_text_off", "#93c5fd", 14), "在线搜索歌词..."): lambda: (
+                    self.scrape_lyrics_requested.emit(tid)
+                ),
+                menu.addAction(make_icon("download", "#cbd5e1", 14), "导出此曲目..."): lambda: (
+                    self.export_requested.emit([tid])
+                ),
+                menu.addAction(make_icon("folder_open", "#cbd5e1", 14), "打开所在文件夹"): lambda: (
+                    self.open_folder_requested.emit(tid)
+                ),
+            }
             menu.addSeparator()
-            act_rm = menu.addAction(make_icon("trash", "#f87171", 14), "从工作库移除记录")
-
-            chosen = menu.exec(self.table.viewport().mapToGlobal(pos))
-            if chosen is act_meta:
-                self.scrape_metadata_requested.emit(tid)
-            elif chosen is act_lyr:
-                self.scrape_lyrics_requested.emit(tid)
-            elif chosen is act_exp:
-                self.export_requested.emit([tid])
-            elif chosen is act_open:
-                self.open_folder_requested.emit(tid)
-            elif chosen is act_rm:
+            actions[menu.addAction(make_icon("trash", "#f87171", 14), "从工作库移除记录")] = lambda: (
                 self.remove_tracks_requested.emit([tid])
+            )
         else:
             cnt = len(selected)
-            act_batch = menu.addAction(make_icon("sparkles", "#93c5fd", 14), f"批量刮削选中 ({cnt})...")
-            act_exp = menu.addAction(make_icon("download", "#cbd5e1", 14), f"导出选中 ({cnt})...")
+            actions = {
+                menu.addAction(make_icon("sparkles", "#93c5fd", 14), f"批量刮削选中 ({cnt})..."): lambda: (
+                    self.batch_scrape_requested.emit(selected)
+                ),
+                menu.addAction(make_icon("download", "#cbd5e1", 14), f"导出选中 ({cnt})..."): lambda: (
+                    self.export_requested.emit(selected)
+                ),
+            }
             menu.addSeparator()
-            act_rm = menu.addAction(make_icon("trash", "#f87171", 14), f"批量从工作库移除 ({cnt})")
-
-            chosen = menu.exec(self.table.viewport().mapToGlobal(pos))
-            if chosen is act_batch:
-                self.batch_scrape_requested.emit(selected)
-            elif chosen is act_exp:
-                self.export_requested.emit(selected)
-            elif chosen is act_rm:
+            actions[menu.addAction(make_icon("trash", "#f87171", 14), f"批量从工作库移除 ({cnt})")] = lambda: (
                 self.remove_tracks_requested.emit(selected)
+            )
+
+        chosen = menu.exec(self.table.viewport().mapToGlobal(pos))
+        if chosen is not None and (callback := actions.get(chosen)) is not None:
+            callback()

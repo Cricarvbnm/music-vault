@@ -432,6 +432,52 @@ class ScrapeDialog(QDialog):
 
         self._spawn(_work, _ok, _err)
 
+    def _fetch_meta_detail_and_cover(
+        self, cand: MetadataCandidate
+    ) -> tuple[MetadataCandidate, bytes | None, SourceExecutionTrace | None, str]:
+        detailed, dt = fetch_metadata_detail(self.registry, self.runner, cand, cancel_event=self._cancel)
+        cov_bytes: bytes | None = None
+        cov_err = ""
+        if detailed.cover_url:
+            try:
+                cov_bytes = download_cover_bytes(
+                    detailed.cover_url,
+                    headers=detailed.cover_headers,
+                    proxy_url=self.app_settings.proxy_url,
+                )
+            except Exception as exc:
+                cov_err = f"封面下载失败 ({detailed.cover_url}): {exc}"
+        return detailed, cov_bytes, dt, cov_err
+
+    def _apply_meta_detail_result(
+        self,
+        requested_id: str,
+        res: tuple[MetadataCandidate, bytes | None, SourceExecutionTrace | None, str],
+    ) -> None:
+        detailed, cov_bytes, dt, cov_err = res
+        if dt is not None:
+            self._meta_traces.append(dt)
+        if cov_err:
+            self._meta_notes.append(cov_err)
+        if dt is not None or cov_err:
+            self._refresh_meta_log()
+        if self._active_meta_cand is None or self._active_meta_cand.id != requested_id:
+            return
+
+        self._active_meta_cand = detailed
+        self._active_cover_bytes = cov_bytes
+        self.cand_detail_lbl.setText(
+            f"来源：{detailed.source_id}   匹配度：{int(detailed.score * 100)}%\nID：{detailed.id}"
+        )
+        if cov_bytes:
+            pix = QPixmap()
+            if pix.loadFromData(cov_bytes):
+                self.cand_cover_lbl.setPixmap(rounded_pixmap(pix, size=74, radius=7))
+                self.cand_cover_lbl.setText("")
+        else:
+            self.cand_cover_lbl.setText("无封面")
+        self._populate_diff_table(detailed)
+
     def _on_meta_cand_selected(self, row: int) -> None:
         if row < 0 or row >= len(self._meta_candidates):
             return
@@ -442,51 +488,11 @@ class ScrapeDialog(QDialog):
         self.cand_cover_lbl.setText("加载中...")
         self.cand_detail_lbl.setText(f"正在拉取详情：{cand.title}...")
         self._populate_diff_table(cand)
-
-        def _work():
-            detailed, dt = fetch_metadata_detail(self.registry, self.runner, cand, cancel_event=self._cancel)
-            cov_bytes = None
-            cov_err = ""
-            if detailed.cover_url:
-                try:
-                    cov_bytes = download_cover_bytes(
-                        detailed.cover_url,
-                        headers=detailed.cover_headers,
-                        proxy_url=self.app_settings.proxy_url,
-                    )
-                except Exception as exc:
-                    cov_bytes = None
-                    cov_err = f"封面下载失败 ({detailed.cover_url}): {exc}"
-            return detailed, cov_bytes, dt, cov_err
-
-        def _ok(res) -> None:
-            detailed, cov_bytes, dt, cov_err = res
-            if dt is not None:
-                self._meta_traces.append(dt)
-            if cov_err:
-                self._meta_notes.append(cov_err)
-            if dt is not None or cov_err:
-                self._refresh_meta_log()
-            if self._active_meta_cand is None or self._active_meta_cand.id != cand.id:
-                return
-            self._active_meta_cand = detailed
-            self._active_cover_bytes = cov_bytes
-            self.cand_detail_lbl.setText(
-                f"来源：{detailed.source_id}   匹配度：{int(detailed.score * 100)}%\nID：{detailed.id}"
-            )
-            if cov_bytes:
-                pix = QPixmap()
-                if pix.loadFromData(cov_bytes):
-                    self.cand_cover_lbl.setPixmap(rounded_pixmap(pix, size=74, radius=7))
-                    self.cand_cover_lbl.setText("")
-            else:
-                self.cand_cover_lbl.setText("无封面")
-            self._populate_diff_table(detailed)
-
-        def _err(_msg: str) -> None:
-            self.cand_cover_lbl.setText("加载失败")
-
-        self._spawn(_work, _ok, _err)
+        self._spawn(
+            lambda: self._fetch_meta_detail_and_cover(cand),
+            lambda res: self._apply_meta_detail_result(cand.id, res),
+            lambda _msg: self.cand_cover_lbl.setText("加载失败"),
+        )
 
     def _populate_diff_table(self, cand: MetadataCandidate) -> None:
         self._current_diffs = compute_metadata_diff(self.meta, cand)
