@@ -7,6 +7,8 @@ build/
 .venv/
 .pytest_cache/
 .ruff_cache/
+.coverage
+htmlcov/
 
 # Local cache / DB
 *.sqlite3

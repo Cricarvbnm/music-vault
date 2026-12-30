@@ -14,6 +14,10 @@ dependencies = [
     "requests[socks]>=2.32",
 ]
 
+[project.urls]
+Repository = "https://github.com/Cricarvbnm/music-vault"
+Issues = "https://github.com/Cricarvbnm/music-vault/issues"
+
 [dependency-groups]
 dev = [
     "pytest>=8.0",
