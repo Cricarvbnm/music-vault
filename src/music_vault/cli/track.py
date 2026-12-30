@@ -8,8 +8,8 @@ from typing import Any
 
 from ..audio.ffmpeg_tools import measure_loudness_ebur128, resolve_ffmpeg
 from ..audio.loudness import REPLAYGAIN_STANDARD_LUFS, retarget_loudness_info
-from ..audio.lyrics import compile_lrc, merge_lrc_translations, parse_lrc, read_text_with_fallback
-from ..domain.models import LyricsDocument, TrackMeta
+from ..audio.lyrics import compile_lyrics, merge_lrc_translations, parse_lrc, read_text_with_fallback
+from ..domain.models import LyricLine, LyricsDocument, LyricsPatch, TrackMeta
 from ..domain.utils import DEFAULT_RUBY_TEMPLATE
 from ..storage.fs_utils import is_valid_image_bytes
 from .common import (
@@ -38,10 +38,13 @@ _TRACK_LIST_FIELDS = frozenset(
         "cover_hash",
         "has_cover",
         "has_lyrics",
+        "has_ruby",
         "is_missing",
     }
 )
-_MISSING_FIELD_CHOICES = frozenset({"album", "year", "genres", "composers", "artists", "cover", "lyrics"})
+_MISSING_FIELD_CHOICES = frozenset(
+    {"album", "year", "genres", "composers", "artists", "cover", "lyrics", "ruby"}
+)
 _SORT_CHOICES = ("title", "duration", "year", "album", "format")
 
 
@@ -70,6 +73,8 @@ def _row_missing_field(row: dict[str, Any], field_name: str) -> bool:
         return not bool(row.get("has_cover"))
     if field_name == "lyrics":
         return not bool(row.get("has_lyrics"))
+    if field_name == "ruby":
+        return not bool(row.get("has_ruby"))
     val = row.get(field_name)
     if isinstance(val, list):
         return len(val) == 0
@@ -279,6 +284,139 @@ def _cmd_track_lyrics_set(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
+def _cmd_track_lyrics_patch(args: argparse.Namespace) -> dict[str, Any]:
+    if not args.json_file and args.lang is None and args.origin is None:
+        raise CliError(
+            "USAGE_ERROR",
+            "Provide a patch JSON file (or '-') or at least one of --lang / --origin.",
+            exit_code=2,
+        )
+    ws = open_workspace(args, sync=False)
+    load_track_or_404(ws, args.track_id)
+    doc = ws.load_lyrics(args.track_id)
+
+    patch = LyricsPatch.model_validate(read_json_arg(args.json_file)) if args.json_file else LyricsPatch()
+    changed_fields: list[str] = []
+    if args.lang is not None:
+        new_lang = args.lang.strip()
+        if new_lang != doc.lang:
+            doc.lang = new_lang
+            changed_fields.append("lang")
+    elif "lang" in patch.model_fields_set and patch.lang is not None:
+        new_lang = patch.lang.strip()
+        if new_lang != doc.lang:
+            doc.lang = new_lang
+            changed_fields.append("lang")
+
+    if args.origin is not None:
+        new_origin = args.origin.strip()
+        if new_origin != doc.origin:
+            doc.origin = new_origin
+            changed_fields.append("origin")
+    elif "origin" in patch.model_fields_set and patch.origin is not None:
+        new_origin = patch.origin.strip()
+        if new_origin != doc.origin:
+            doc.origin = new_origin
+            changed_fields.append("origin")
+
+    lines = list(doc.lines)
+    patched_lines = 0
+    needs_sort = False
+    for lp in patch.lines:
+        if lp.index is None and lp.start_ms is None:
+            raise CliError(
+                "VALIDATION_ERROR",
+                "Each line patch must specify 'index' and/or 'start_ms'.",
+                exit_code=2,
+            )
+        if lp.index is not None:
+            if lp.index < 0 or lp.index >= len(lines):
+                raise CliError(
+                    "NOT_FOUND",
+                    f"Lyric line index out of range: {lp.index} (line_count={len(lines)})",
+                    exit_code=3,
+                )
+            target_idx = lp.index
+            if lp.start_ms is not None and lines[target_idx].start_ms != lp.start_ms:
+                raise CliError(
+                    "VALIDATION_ERROR",
+                    f"Line patch mismatch: index {lp.index} has start_ms={lines[target_idx].start_ms}, not {lp.start_ms}.",
+                    exit_code=2,
+                )
+        else:
+            matches = [i for i, ln in enumerate(lines) if ln.start_ms == lp.start_ms]
+            if not matches:
+                raise CliError(
+                    "NOT_FOUND",
+                    f"No lyric line found with start_ms={lp.start_ms}.",
+                    exit_code=3,
+                )
+            if len(matches) > 1:
+                raise CliError(
+                    "VALIDATION_ERROR",
+                    f"Ambiguous start_ms={lp.start_ms} matches {len(matches)} lines; specify 'index' instead.",
+                    exit_code=2,
+                )
+            target_idx = matches[0]
+
+        line_data = lines[target_idx].model_dump()
+        fields = lp.model_fields_set
+        line_changed = False
+        if "new_start_ms" in fields and lp.new_start_ms is not None:
+            if lp.new_start_ms != line_data["start_ms"]:
+                line_data["start_ms"] = lp.new_start_ms
+                needs_sort = True
+                line_changed = True
+        if "end_ms" in fields:
+            line_data["end_ms"] = lp.end_ms
+            line_changed = True
+        if "text" in fields and lp.text is not None:
+            line_data["text"] = lp.text
+            line_changed = True
+        if "ruby" in fields:
+            line_data["ruby"] = None if (lp.ruby is None or lp.ruby == "") else lp.ruby
+            line_changed = True
+        if "words" in fields:
+            line_data["words"] = [w.model_dump() for w in (lp.words or [])]
+            line_changed = True
+        if "translations" in fields and lp.translations is not None:
+            tr = dict(line_data.get("translations") or {})
+            for k, v in lp.translations.items():
+                if v is None or v == "":
+                    tr.pop(k, None)
+                else:
+                    tr[k] = v
+            line_data["translations"] = tr
+            line_changed = True
+
+        lines[target_idx] = LyricLine.model_validate(line_data)
+        if line_changed:
+            patched_lines += 1
+
+    if needs_sort:
+        lines.sort(key=lambda x: x.start_ms)
+    updated = LyricsDocument.model_validate(
+        {
+            "schema_version": doc.schema_version,
+            "lang": doc.lang,
+            "origin": doc.origin,
+            "lines": [ln.model_dump() for ln in lines],
+        }
+    )
+    if patched_lines > 0 and "lines" not in changed_fields:
+        changed_fields.append("lines")
+    if not args.dry_run and changed_fields:
+        ws.save_lyrics(args.track_id, updated)
+    return {
+        "track_id": args.track_id,
+        "dry_run": bool(args.dry_run),
+        "patched_lines": patched_lines,
+        "changed_fields": changed_fields,
+        "line_count": len(updated.lines),
+        "lyrics": updated.model_dump(),
+    }
+
+
 def _cmd_track_lyrics_import(args: argparse.Namespace) -> dict[str, Any]:
     ws = open_workspace(args, sync=False)
     load_track_or_404(ws, args.track_id)
@@ -316,17 +454,19 @@ def _cmd_track_lyrics_export(args: argparse.Namespace) -> dict[str, Any]:
     eff_ruby_template = args.ruby_template if args.ruby_template is not None else DEFAULT_RUBY_TEMPLATE
 
     ws = open_workspace(args, sync=False)
-    load_track_or_404(ws, args.track_id)
+    meta = load_track_or_404(ws, args.track_id)
     doc = ws.load_lyrics(args.track_id)
-    lrc = compile_lrc(
+    compiled = compile_lyrics(
         doc,
+        fmt=args.format,
         layout=args.layout,
         include_translation=not bool(args.no_translation),
         trans_lang=args.trans_lang or "",
         ruby_mode=eff_ruby_mode,
         ruby_template=eff_ruby_template,
+        duration_ms=meta.source.duration_ms,
     )
-    return {"track_id": args.track_id, "lrc": lrc}
+    return {"track_id": args.track_id, "format": args.format, "content": compiled, "lrc": compiled}
 
 
 def _cmd_track_delete(args: argparse.Namespace) -> dict[str, Any]:
@@ -493,6 +633,16 @@ def register(sub: Any) -> None:
     p.add_argument("json_file")
     p.add_argument("--dry-run", action="store_true")
     p.set_defaults(handler=_cmd_track_lyrics_set)
+    p = sub_lyr.add_parser(
+        "patch",
+        help="Incrementally patch lyrics metadata or lines (run `schema lyrics-patch`).",
+    )
+    p.add_argument("track_id")
+    p.add_argument("json_file", nargs="?", help="LyricsPatch JSON file path or '-' for stdin.")
+    p.add_argument("--lang", help="Override lyrics document language code (e.g. ja, zh, en).")
+    p.add_argument("--origin", help="Override lyrics origin label.")
+    p.add_argument("--dry-run", action="store_true")
+    p.set_defaults(handler=_cmd_track_lyrics_patch)
     p = sub_lyr.add_parser("import", help="Import LRC/plain text and optional LANG=PATH translations.")
     p.add_argument("track_id")
     p.add_argument("lrc_path")
@@ -501,8 +651,14 @@ def register(sub: Any) -> None:
     p.add_argument("--origin")
     p.add_argument("--dry-run", action="store_true")
     p.set_defaults(handler=_cmd_track_lyrics_import)
-    p = sub_lyr.add_parser("export", help="Compile structured lyrics to LRC string.")
+    p = sub_lyr.add_parser("export", help="Compile structured lyrics to LRC, ELRC, or TTML string.")
     p.add_argument("track_id")
+    p.add_argument(
+        "--format",
+        choices=("lrc", "elrc", "ttml"),
+        default="lrc",
+        help="Output lyrics format: lrc (default), elrc (word timestamps), or ttml (XML ruby/word timing).",
+    )
     p.add_argument(
         "--layout",
         choices=("same_ts", "inline"),

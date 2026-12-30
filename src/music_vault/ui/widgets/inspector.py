@@ -38,12 +38,21 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ...audio.lyrics import compile_lrc, parse_lrc, read_text_with_fallback
-from ...domain.models import LyricLine, LyricsDocument, LyricsLayout, LyricsRubyMode, TrackMeta
+from ...audio.lyrics import compile_lyrics, parse_lrc, read_text_with_fallback
+from ...domain.models import (
+    LyricLine,
+    LyricsDocument,
+    LyricsFormat,
+    LyricsLayout,
+    LyricsRubyMode,
+    LyricWord,
+    TrackMeta,
+)
 from ...domain.utils import (
     DEFAULT_RUBY_TEMPLATE,
     RUBY_TEMPLATE_PRESETS,
     format_duration,
+    has_ruby_markup,
     split_multi_value,
     strip_ruby,
     validate_ruby_template,
@@ -343,17 +352,8 @@ class TrackInspector(QWidget):
         self.ruby_col_btn = QPushButton("注音")
         self.ruby_col_btn.setCheckable(True)
         self.ruby_col_btn.setChecked(False)
-        self.ruby_col_btn.setToolTip("显示/隐藏注音列（{漢字|かな}）")
-        self.ruby_col_btn.toggled.connect(lambda checked: self.lyrics_table.setColumnHidden(3, not checked))
-
-        lang_lbl = QLabel("译文")
-        lang_lbl.setObjectName("mutedText")
-        self.trans_lang_combo = QComboBox()
-        self.trans_lang_combo.setEditable(True)
-        self.trans_lang_combo.addItems(["zh", "en", "ja", "ko", "trans"])
-        self.trans_lang_combo.setCurrentText("zh")
-        self.trans_lang_combo.setFixedWidth(74)
-        self.trans_lang_combo.currentTextChanged.connect(self._on_trans_lang_changed)
+        self.ruby_col_btn.setToolTip("显示/隐藏注音列（{漢字|かな}），空行自动预填原文")
+        self.ruby_col_btn.toggled.connect(self._on_ruby_col_toggled)
 
         add_btn = QPushButton()
         add_btn.setObjectName("iconBtn")
@@ -376,11 +376,40 @@ class TrackInspector(QWidget):
         bar.addWidget(self.ruby_col_btn)
         bar.addWidget(more_btn)
         bar.addStretch(1)
-        bar.addWidget(lang_lbl)
-        bar.addWidget(self.trans_lang_combo)
         bar.addWidget(add_btn)
         bar.addWidget(del_btn)
         layout.addLayout(bar)
+
+        lang_bar = QHBoxLayout()
+        lang_bar.setSpacing(6)
+        doc_lang_lbl = QLabel("原文语言")
+        doc_lang_lbl.setObjectName("mutedText")
+        self.doc_lang_combo = QComboBox()
+        self.doc_lang_combo.setEditable(True)
+        self.doc_lang_combo.addItems(["", "ja", "zh", "en", "ko"])
+        self.doc_lang_combo.setCurrentText("")
+        self.doc_lang_combo.setFixedWidth(72)
+        self.doc_lang_combo.setToolTip(
+            "歌词原文 ISO 639 语言代码（如 ja / zh / en），用于 MP3 USLT 与 TTML xml:lang"
+        )
+        self.doc_lang_combo.currentTextChanged.connect(self._on_doc_lang_changed)
+
+        lang_lbl = QLabel("译文语言")
+        lang_lbl.setObjectName("mutedText")
+        self.trans_lang_combo = QComboBox()
+        self.trans_lang_combo.setEditable(True)
+        self.trans_lang_combo.addItems(["zh", "en", "ja", "ko", "trans"])
+        self.trans_lang_combo.setCurrentText("zh")
+        self.trans_lang_combo.setFixedWidth(72)
+        self.trans_lang_combo.currentTextChanged.connect(self._on_trans_lang_changed)
+
+        lang_bar.addWidget(doc_lang_lbl)
+        lang_bar.addWidget(self.doc_lang_combo)
+        lang_bar.addSpacing(8)
+        lang_bar.addWidget(lang_lbl)
+        lang_bar.addWidget(self.trans_lang_combo)
+        lang_bar.addStretch(1)
+        layout.addLayout(lang_bar)
 
         self.ruby_warn_lbl = QLabel("")
         self.ruby_warn_lbl.setObjectName("warnText")
@@ -411,32 +440,39 @@ class TrackInspector(QWidget):
         pl.setSpacing(6)
         ph = QHBoxLayout()
         ph.setSpacing(6)
-        p_lbl = QLabel("LRC 预览")
+        p_lbl = QLabel("歌词预览")
         p_lbl.setObjectName("cardTitle")
+        self.preview_fmt_combo = QComboBox()
+        self.preview_fmt_combo.addItem("LRC", "lrc")
+        self.preview_fmt_combo.addItem("ELRC", "elrc")
+        self.preview_fmt_combo.addItem("TTML", "ttml")
+        self.preview_fmt_combo.setFixedWidth(70)
+        self.preview_fmt_combo.currentIndexChanged.connect(lambda _i: self._refresh_lyrics_preview())
         self.preview_trans_chk = QCheckBox("译文")
         self.preview_trans_chk.setChecked(True)
         self.preview_trans_chk.toggled.connect(lambda _v: self._refresh_lyrics_preview())
         self.preview_layout_combo = QComboBox()
         self.preview_layout_combo.addItem("同轴分行", "same_ts")
         self.preview_layout_combo.addItem("单行拼接", "inline")
-        self.preview_layout_combo.setMinimumWidth(92)
+        self.preview_layout_combo.setMinimumWidth(84)
         self.preview_layout_combo.currentIndexChanged.connect(lambda _i: self._refresh_lyrics_preview())
         self.preview_ruby_combo = QComboBox()
         self.preview_ruby_combo.addItem("无注音", "none")
         self.preview_ruby_combo.addItem("行内", "inline")
         self.preview_ruby_combo.addItem("独立假名行", "separate_line")
         self.preview_ruby_combo.addItem("仅假名", "reading_only")
-        self.preview_ruby_combo.setMinimumWidth(98)
+        self.preview_ruby_combo.setMinimumWidth(90)
         self.preview_ruby_combo.currentIndexChanged.connect(lambda _i: self._refresh_lyrics_preview())
         self.preview_ruby_tpl_combo = QComboBox()
         self.preview_ruby_tpl_combo.setEditable(True)
         for _label, tpl_val in RUBY_TEMPLATE_PRESETS:
             self.preview_ruby_tpl_combo.addItem(tpl_val, tpl_val)
         self.preview_ruby_tpl_combo.setCurrentText(DEFAULT_RUBY_TEMPLATE)
-        self.preview_ruby_tpl_combo.setMinimumWidth(132)
+        self.preview_ruby_tpl_combo.setMinimumWidth(120)
         self.preview_ruby_tpl_combo.setToolTip("行内注音模板，支持 {base} 与 {reading}")
         self.preview_ruby_tpl_combo.currentTextChanged.connect(lambda _t: self._refresh_lyrics_preview())
         ph.addWidget(p_lbl)
+        ph.addWidget(self.preview_fmt_combo)
         ph.addStretch(1)
         ph.addWidget(self.preview_trans_chk)
         ph.addWidget(self.preview_layout_combo)
@@ -447,7 +483,7 @@ class TrackInspector(QWidget):
         self.lyrics_preview = QPlainTextEdit()
         self.lyrics_preview.setObjectName("monoEdit")
         self.lyrics_preview.setReadOnly(True)
-        self.lyrics_preview.setPlaceholderText("同步 LRC 导出预览...")
+        self.lyrics_preview.setPlaceholderText("同步歌词导出预览（LRC / ELRC / TTML）...")
         pl.addWidget(self.lyrics_preview, 1)
         splitter.addWidget(preview_wrap)
         splitter.setSizes([280, 185])
@@ -921,6 +957,11 @@ class TrackInspector(QWidget):
             else:
                 self._active_trans_lang = self.trans_lang_combo.currentText().strip() or "zh"
 
+            doc_lang = self._lyrics.lang.strip()
+            if doc_lang and self.doc_lang_combo.findText(doc_lang) < 0:
+                self.doc_lang_combo.addItem(doc_lang)
+            self.doc_lang_combo.setCurrentText(doc_lang)
+
             has_ruby = any(bool(ln.ruby) for ln in self._lyrics.lines)
             self.ruby_col_btn.setChecked(has_ruby)
             self.lyrics_table.setColumnHidden(3, not has_ruby)
@@ -929,6 +970,8 @@ class TrackInspector(QWidget):
                 self.preview_ruby_combo.setCurrentIndex(ruby_idx)
 
             self._populate_lyrics_table(self._lyrics)
+            if has_ruby:
+                self._prefill_empty_ruby_cells()
             self._populate_file_info(meta)
         finally:
             self._loading = False
@@ -948,19 +991,43 @@ class TrackInspector(QWidget):
             ts_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             ts_item.setData(
                 Qt.ItemDataRole.UserRole,
-                {"end_ms": line.end_ms, "translations": dict(line.translations)},
+                {
+                    "end_ms": line.end_ms,
+                    "translations": dict(line.translations),
+                    "words": [w.model_dump() for w in line.words],
+                },
             )
+            txt_item = QTableWidgetItem(line.text)
+            txt_item.setData(Qt.ItemDataRole.UserRole, line.text)
             self.lyrics_table.setItem(r, 0, ts_item)
-            self.lyrics_table.setItem(r, 1, QTableWidgetItem(line.text))
+            self.lyrics_table.setItem(r, 1, txt_item)
             self.lyrics_table.setItem(r, 2, QTableWidgetItem(line.translations.get(lang, "")))
-            self.lyrics_table.setItem(r, 3, QTableWidgetItem(line.ruby or ""))
+            ruby_val = line.ruby or (line.text if self.ruby_col_btn.isChecked() else "")
+            self.lyrics_table.setItem(r, 3, QTableWidgetItem(ruby_val))
         self.lyrics_table.blockSignals(False)
         self._refresh_lyrics_preview()
+
+    def _prefill_empty_ruby_cells(self) -> None:
+        """Prefill blank ruby cells with the row's base text without marking dirty."""
+        self.lyrics_table.blockSignals(True)
+        try:
+            for r in range(self.lyrics_table.rowCount()):
+                txt_item = self.lyrics_table.item(r, 1)
+                txt = (txt_item.text() if txt_item else "").strip()
+                if not txt:
+                    continue
+                ruby_item = self.lyrics_table.item(r, 3)
+                if ruby_item is None:
+                    self.lyrics_table.setItem(r, 3, QTableWidgetItem(txt))
+                elif not ruby_item.text().strip():
+                    ruby_item.setText(txt)
+        finally:
+            self.lyrics_table.blockSignals(False)
 
     def _collect_lyrics_doc(self, lang: str | None = None, *, strict: bool = True) -> LyricsDocument:
         use_lang = (lang or self._active_trans_lang or "zh").strip() or "trans"
         prev_origin = self._lyrics.origin if self._lyrics else ""
-        prev_lang = self._lyrics.lang if self._lyrics else ""
+        doc_lang = self.doc_lang_combo.currentText().strip()
         lines: list[LyricLine] = []
         mismatches: list[str] = []
         for r in range(self.lyrics_table.rowCount()):
@@ -975,6 +1042,7 @@ class TrackInspector(QWidget):
             meta_payload = ts_item.data(Qt.ItemDataRole.UserRole) if ts_item else None
             end_ms: int | None = None
             existing_trans: dict[str, str] = {}
+            existing_words: list[LyricWord] = []
             if isinstance(meta_payload, dict):
                 raw_end = meta_payload.get("end_ms")
                 if isinstance(raw_end, int):
@@ -982,6 +1050,14 @@ class TrackInspector(QWidget):
                 raw_tr = meta_payload.get("translations")
                 if isinstance(raw_tr, dict):
                     existing_trans = {str(k): str(v) for k, v in raw_tr.items()}
+                raw_words = meta_payload.get("words")
+                if isinstance(raw_words, list) and raw_words:
+                    try:
+                        cand_words = [LyricWord.model_validate(w) for w in raw_words]
+                        if "".join(w.text for w in cand_words) == txt:
+                            existing_words = cand_words
+                    except ValueError:
+                        existing_words = []
             tr = (tr_item.text() if tr_item else "").strip()
             if tr:
                 existing_trans[use_lang] = tr
@@ -989,7 +1065,10 @@ class TrackInspector(QWidget):
                 existing_trans.pop(use_lang, None)
 
             ruby_raw = (ruby_item.text() if ruby_item else "").strip()
-            ruby_val: str | None = ruby_raw or None
+            if not ruby_raw or (ruby_raw == txt and not has_ruby_markup(ruby_raw)):
+                ruby_val: str | None = None
+            else:
+                ruby_val = ruby_raw
             if ruby_val is not None and strip_ruby(ruby_val) != txt:
                 mismatches.append(f"第 {r + 1} 行注音底文「{strip_ruby(ruby_val)}」与原文「{txt}」不一致")
                 if strict:
@@ -1000,6 +1079,7 @@ class TrackInspector(QWidget):
                         end_ms=end_ms,
                         text=txt,
                         ruby=ruby_val,
+                        words=existing_words,
                         translations=existing_trans,
                     )
                 )
@@ -1010,6 +1090,7 @@ class TrackInspector(QWidget):
                         end_ms=end_ms,
                         text=txt,
                         ruby=ruby_val,
+                        words=existing_words,
                         translations=existing_trans,
                     )
                 )
@@ -1023,20 +1104,31 @@ class TrackInspector(QWidget):
             else:
                 self.ruby_warn_lbl.setText("")
                 self.ruby_warn_lbl.setVisible(False)
-        return LyricsDocument(lang=prev_lang, origin=prev_origin, lines=lines)
+            return LyricsDocument.model_construct(
+                schema_version=2,
+                lang=doc_lang,
+                origin=prev_origin,
+                lines=lines,
+            )
+        return LyricsDocument(lang=doc_lang, origin=prev_origin, lines=lines)
 
     def _refresh_lyrics_preview(self) -> None:
         lang = self._active_trans_lang or "zh"
+        fmt_mode = str(self.preview_fmt_combo.currentData() or "lrc")
+        is_ttml = fmt_mode == "ttml"
         include_trans = self.preview_trans_chk.isChecked()
         layout_mode = str(self.preview_layout_combo.currentData() or "same_ts")
         ruby_mode = str(self.preview_ruby_combo.currentData() or "none")
         ruby_tpl = self.preview_ruby_tpl_combo.currentText().strip() or DEFAULT_RUBY_TEMPLATE
         is_inline_ruby = ruby_mode == "inline"
-        self.preview_ruby_tpl_combo.setEnabled(is_inline_ruby)
-        self.preview_layout_combo.setEnabled(include_trans or ruby_mode == "separate_line")
+        self.preview_ruby_tpl_combo.setEnabled(is_inline_ruby and not is_ttml)
+        self.preview_ruby_tpl_combo.setVisible(is_inline_ruby and not is_ttml)
+        self.preview_layout_combo.setEnabled(
+            (not is_ttml) and (include_trans or ruby_mode == "separate_line")
+        )
 
         doc = self._collect_lyrics_doc(lang=lang, strict=False)
-        if is_inline_ruby:
+        if is_inline_ruby and not is_ttml:
             try:
                 validate_ruby_template(ruby_tpl)
             except ValueError as exc:
@@ -1044,14 +1136,17 @@ class TrackInspector(QWidget):
                 self.ruby_warn_lbl.setVisible(True)
                 self.lyrics_preview.setPlainText("")
                 return
+        duration_ms = self._meta.source.duration_ms if self._meta else None
         self.lyrics_preview.setPlainText(
-            compile_lrc(
+            compile_lyrics(
                 doc,
+                fmt=cast(LyricsFormat, fmt_mode),
                 trans_lang=lang,
                 layout=cast(LyricsLayout, layout_mode),
                 include_translation=include_trans,
                 ruby_mode=cast(LyricsRubyMode, ruby_mode),
                 ruby_template=ruby_tpl,
+                duration_ms=duration_ms,
             )
         )
 
@@ -1106,6 +1201,17 @@ class TrackInspector(QWidget):
             self.cover_card.set_cover_bytes(self._pending_cover_bytes)
         self._mark_dirty()
 
+    def _on_ruby_col_toggled(self, checked: bool) -> None:
+        self.lyrics_table.setColumnHidden(3, not checked)
+        if checked:
+            self._prefill_empty_ruby_cells()
+
+    def _on_doc_lang_changed(self, _new_lang: str) -> None:
+        if self._loading:
+            return
+        self._refresh_lyrics_preview()
+        self._mark_dirty()
+
     def _on_trans_lang_changed(self, new_lang: str) -> None:
         if self._loading or self._lyrics is None:
             self._active_trans_lang = new_lang.strip() or "zh"
@@ -1115,9 +1221,25 @@ class TrackInspector(QWidget):
         self._active_trans_lang = new_lang.strip() or "zh"
         self._populate_lyrics_table(self._lyrics)
 
-    def _on_lyrics_cell_changed(self, *_args: object) -> None:
+    def _on_lyrics_cell_changed(self, row: int, col: int) -> None:
         if self._loading:
             return
+        if col == 1:
+            txt_item = self.lyrics_table.item(row, 1)
+            ruby_item = self.lyrics_table.item(row, 3)
+            new_txt = (txt_item.text() if txt_item else "").strip()
+            old_txt = str(txt_item.data(Qt.ItemDataRole.UserRole) or "") if txt_item else ""
+            if txt_item is not None:
+                self.lyrics_table.blockSignals(True)
+                txt_item.setData(Qt.ItemDataRole.UserRole, new_txt)
+                if self.ruby_col_btn.isChecked() and new_txt:
+                    cur_ruby = (ruby_item.text() if ruby_item else "").strip()
+                    if not cur_ruby or (cur_ruby == old_txt and not has_ruby_markup(cur_ruby)):
+                        if ruby_item is None:
+                            self.lyrics_table.setItem(row, 3, QTableWidgetItem(new_txt))
+                        else:
+                            ruby_item.setText(new_txt)
+                self.lyrics_table.blockSignals(False)
         self._refresh_lyrics_preview()
         self._mark_dirty()
 
@@ -1188,9 +1310,11 @@ class TrackInspector(QWidget):
         ts_item = QTableWidgetItem("00:00.00")
         ts_item.setFont(mono)
         ts_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-        ts_item.setData(Qt.ItemDataRole.UserRole, {"end_ms": None, "translations": {}})
+        ts_item.setData(Qt.ItemDataRole.UserRole, {"end_ms": None, "translations": {}, "words": []})
+        txt_item = QTableWidgetItem("")
+        txt_item.setData(Qt.ItemDataRole.UserRole, "")
         self.lyrics_table.setItem(r, 0, ts_item)
-        self.lyrics_table.setItem(r, 1, QTableWidgetItem(""))
+        self.lyrics_table.setItem(r, 1, txt_item)
         self.lyrics_table.setItem(r, 2, QTableWidgetItem(""))
         self.lyrics_table.setItem(r, 3, QTableWidgetItem(""))
         self.lyrics_table.setCurrentCell(r, 1)

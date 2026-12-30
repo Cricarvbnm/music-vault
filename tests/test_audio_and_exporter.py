@@ -394,3 +394,21 @@ def test_export_ruby_mode_template_and_uslt_lang(tmp_path: Path):
         "[00:01.000]はるのかぜ",
         "[00:01.000]春风",
     ]
+
+    # Switching to TTML writes .ttml sidecar, cleans stale .lrc, and uses retag fast path
+    ws.upsert_profile(prof.model_copy(update={"lyrics_format": "ttml", "lyrics_ruby_mode": "inline"}))
+    res3 = export_track(ws, tid, "namida-ruby")
+    assert res3["status"] == "retagged"
+    ttml_path = mp3_path.with_suffix(".ttml")
+    assert ttml_path.is_file()
+    assert not mp3_path.with_suffix(".lrc").exists()
+    ttml_text = ttml_path.read_text(encoding="utf-8")
+    assert 'tts:ruby="text">はる</span>' in ttml_text
+    assert 'ttm:role="x-translation" xml:lang="zh">春风</span>' in ttml_text
+
+    # Switching to ELRC writes .lrc and cleans stale .ttml
+    ws.upsert_profile(prof.model_copy(update={"lyrics_format": "elrc", "lyrics_ruby_mode": "inline"}))
+    res4 = export_track(ws, tid, "namida-ruby")
+    assert res4["status"] == "retagged"
+    assert mp3_path.with_suffix(".lrc").is_file()
+    assert not ttml_path.exists()

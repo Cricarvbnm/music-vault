@@ -203,6 +203,13 @@ def test_ui_empty_scan_edit_and_dialogs(tmp_path: Path, monkeypatch):
     assert exp_dlg.lyr_ruby_tpl_combo.isEnabled()
     exp_dlg.lyr_ruby_tpl_combo.setCurrentText("{base}[{reading}]")
     assert "春[はる]の風[かぜ]が吹[ふ]く" in exp_dlg.lyr_preview_lbl.text()
+
+    exp_dlg.lyr_format_combo.setCurrentIndex(exp_dlg.lyr_format_combo.findData("elrc"))
+    assert "<00:12.340>" in exp_dlg.lyr_preview_lbl.text()
+    exp_dlg.lyr_format_combo.setCurrentIndex(exp_dlg.lyr_format_combo.findData("ttml"))
+    assert exp_dlg.lyr_preview_lbl.textFormat() == Qt.TextFormat.PlainText
+    assert 'tts:ruby="text">はる</span>' in exp_dlg.lyr_preview_lbl.text()
+    assert not exp_dlg.lyr_ruby_tpl_combo.isEnabled()
     exp_dlg.close()
 
     # Ruby column round-trip regression: editing unrelated metadata preserves ruby,
@@ -253,8 +260,30 @@ def test_ui_empty_scan_edit_and_dialogs(tmp_path: Path, monkeypatch):
     assert win.workspace.load_lyrics(tid).lines[0].ruby == "{春|はる}の{風|かぜ}"
 
     win.inspector.lyrics_table.item(0, 3).setText("{秋|あき}の{風|かぜ}")
+    assert not win.inspector.ruby_warn_lbl.isHidden()
     assert win.inspector.save() is False
     assert warnings and "注音" in warnings[-1]
+
+    # doc.lang editing saves to LyricsDocument.lang
+    win.inspector.lyrics_table.item(0, 3).setText("{春|はる}の{風|かぜ}")
+    win.inspector.doc_lang_combo.setCurrentText("en")
+    assert win.inspector.save() is True
+    assert win.workspace.load_lyrics(tid).lang == "en"
+
+    # Prefill empty ruby cells on toggle without marking dirty; unchanged text saves back as None
+    win.workspace.save_lyrics(
+        tid,
+        LyricsDocument(lines=[LyricLine(start_ms=1000, text="夏の海")]),
+    )
+    win.inspector.load_track(win.workspace, tid)
+    assert not win.inspector.ruby_col_btn.isChecked()
+    assert not win.inspector.is_dirty
+    win.inspector.ruby_col_btn.setChecked(True)
+    assert win.inspector.lyrics_table.item(0, 3).text() == "夏の海"
+    assert not win.inspector.is_dirty
+    win.inspector.edit_year.setText("2020")
+    assert win.inspector.save() is True
+    assert win.workspace.load_lyrics(tid).lines[0].ruby is None
 
     set_dlg = SettingsDialog(win.workspace, win.app_settings, parent=win)
     set_dlg.proxy_edit.setText("http://127.0.0.1:7890")

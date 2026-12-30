@@ -6,7 +6,7 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from ..domain.models import ExportProfile, LyricsDocument, TrackMeta
+from ..domain.models import ExportProfile, LyricsDocument, LyricsPatch, TrackMeta
 from ..storage.paths import load_app_settings, save_app_settings
 from ..storage.scanner import scan_all_sources, scan_source
 from .common import (
@@ -45,6 +45,16 @@ def _cmd_schema(args: argparse.Namespace) -> dict[str, Any]:
             "notes": {
                 "lang": "Optional ISO 639-1/2 code (e.g. 'ja', 'zh', 'en'); mapped to ID3 USLT language on MP3 export.",
                 "ruby_syntax": "Use {base|reading}, e.g. '{漢字|かんじ}の{歌|うた}'. strip_ruby(ruby) must strictly equal line.text.",
+                "words": "Optional timed word spans for ELRC/TTML export; start_ms must be non-decreasing and ''.join(w.text) must equal line.text.",
+            },
+        }
+    if args.target == "lyrics-patch":
+        return {
+            "target": "lyrics-patch",
+            "schema": LyricsPatch.model_json_schema(),
+            "notes": {
+                "matching": "Locate each line by 0-based 'index' and/or 'start_ms'. Ambiguous duplicate start_ms must use 'index'.",
+                "clear_semantics": "Omitted fields stay untouched. Pass ruby: null/'' to clear ruby, words: null/[] to clear word timings, translations: {'zh': null/''} to delete a language.",
             },
         }
     if args.target == "track-patch":
@@ -70,6 +80,7 @@ def _cmd_schema(args: argparse.Namespace) -> dict[str, Any]:
         "notes": {
             "lyrics_axes": (
                 "Orthogonal options: lyrics_mode ('embed'|'sidecar'|'both'|'none'), "
+                "lyrics_format ('lrc'|'elrc'|'ttml'), "
                 "lyrics_layout ('same_ts'|'inline'), lyrics_include_translation (bool), "
                 "lyrics_translation_lang (str), lyrics_ruby_mode ('none'|'inline'|'separate_line'|'reading_only'), "
                 "lyrics_ruby_template (uses {base} and {reading}, default '{base}({reading})')."

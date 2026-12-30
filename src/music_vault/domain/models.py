@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .utils import DEFAULT_RUBY_TEMPLATE, strip_ruby, utc_now_iso, validate_ruby_template
 
 LyricsLayout = Literal["same_ts", "inline"]
 LyricsRubyMode = Literal["none", "inline", "separate_line", "reading_only"]
+LyricsFormat = Literal["lrc", "elrc", "ttml"]
 
 
 class DirectorySource(BaseModel):
@@ -72,13 +73,42 @@ class TrackMeta(BaseModel):
     updated_at: str = Field(default_factory=utc_now_iso)
 
 
-class LyricLine(BaseModel):
-    """A single structured lyric line with optional ruby and multi-language translations."""
+class LyricWord(BaseModel):
+    """A single timed word/syllable span inside a LyricLine."""
 
     start_ms: int
     end_ms: int | None = None
     text: str
     ruby: str | None = None
+
+    @field_validator("start_ms")
+    @classmethod
+    def _validate_start_ms(cls, v: int) -> int:
+        if v < 0:
+            raise ValueError("start_ms must be >= 0")
+        return v
+
+    @model_validator(mode="after")
+    def _validate_word(self) -> "LyricWord":
+        if self.end_ms is not None and self.end_ms < self.start_ms:
+            raise ValueError("end_ms must be >= start_ms")
+        if self.ruby is not None and self.ruby != "":
+            stripped = strip_ruby(self.ruby)
+            if stripped != self.text:
+                raise ValueError(
+                    f"ruby annotation base text mismatch: strip_ruby({self.ruby!r}) == {stripped!r} != {self.text!r}"
+                )
+        return self
+
+
+class LyricLine(BaseModel):
+    """A single structured lyric line with optional ruby, word timings, and translations."""
+
+    start_ms: int
+    end_ms: int | None = None
+    text: str
+    ruby: str | None = None
+    words: list[LyricWord] = Field(default_factory=list)
     translations: dict[str, str] = Field(default_factory=dict)
 
     @field_validator("start_ms")
@@ -90,13 +120,47 @@ class LyricLine(BaseModel):
 
     @model_validator(mode="after")
     def _validate_ruby(self) -> "LyricLine":
+        if self.end_ms is not None and self.end_ms < self.start_ms:
+            raise ValueError("end_ms must be >= start_ms")
         if self.ruby is not None and self.ruby != "":
             stripped = strip_ruby(self.ruby)
             if stripped != self.text:
                 raise ValueError(
                     f"ruby annotation base text mismatch: strip_ruby({self.ruby!r}) == {stripped!r} != {self.text!r}"
                 )
+        if self.words:
+            for prev, curr in zip(self.words, self.words[1:]):
+                if curr.start_ms < prev.start_ms:
+                    raise ValueError("words start_ms must be monotonically non-decreasing")
+            joined = "".join(w.text for w in self.words)
+            if joined != self.text:
+                raise ValueError(f"words text mismatch: joined({joined!r}) != {self.text!r}")
         return self
+
+
+class LyricLinePatch(BaseModel):
+    """Incremental patch for a single lyric line located by index or start_ms."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    index: int | None = None
+    start_ms: int | None = None
+    new_start_ms: int | None = None
+    end_ms: int | None = None
+    text: str | None = None
+    ruby: str | None = None
+    words: list[LyricWord] | None = None
+    translations: dict[str, str | None] | None = None
+
+
+class LyricsPatch(BaseModel):
+    """Incremental patch applied to an existing LyricsDocument."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    lang: str | None = None
+    origin: str | None = None
+    lines: list[LyricLinePatch] = Field(default_factory=list)
 
 
 class LyricsDocument(BaseModel):
@@ -124,6 +188,7 @@ class ExportProfile(BaseModel):
     sample_rate: int | None = None
     include_composers_in_artists: bool = False
     lyrics_mode: Literal["embed", "sidecar", "both", "none"] = "embed"
+    lyrics_format: LyricsFormat = "lrc"
     lyrics_layout: LyricsLayout = "same_ts"
     lyrics_include_translation: bool = True
     lyrics_translation_lang: str = ""

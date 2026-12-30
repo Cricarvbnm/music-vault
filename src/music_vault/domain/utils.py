@@ -14,6 +14,7 @@ RUBY_TEMPLATE_PRESETS: tuple[tuple[str, str], ...] = (
     ("全角括号 · 漢字（かな）", "{base}（{reading}）"),
     ("方括号 · 漢字[かな]", "{base}[{reading}]"),
     ("空格分隔 · 漢字 かな", "{base} {reading}"),
+    ("HTML Ruby · <ruby>漢字<rt>かな</rt></ruby>", "<ruby>{base}<rt>{reading}</rt></ruby>"),
 )
 
 _FILENAME_MAP = str.maketrans(
@@ -42,6 +43,25 @@ def generate_id(prefix: str, length: int = 12) -> str:
 def strip_ruby(text: str) -> str:
     """Strip {base|reading} ruby annotations leaving only the base text."""
     return _RUBY_RE.sub(r"\1", text)
+
+
+def has_ruby_markup(text: str) -> bool:
+    """Return True if text contains at least one {base|reading} annotation."""
+    return bool(_RUBY_RE.search(text))
+
+
+def iter_ruby_tokens(text: str) -> list[tuple[str, str | None]]:
+    """Split text into ordered (base_or_plain, reading_or_None) tokens."""
+    tokens: list[tuple[str, str | None]] = []
+    pos = 0
+    for m in _RUBY_RE.finditer(text):
+        if m.start() > pos:
+            tokens.append((text[pos : m.start()], None))
+        tokens.append((m.group(1), m.group(2)))
+        pos = m.end()
+    if pos < len(text):
+        tokens.append((text[pos:], None))
+    return tokens
 
 
 def render_ruby_reading(text: str) -> str:

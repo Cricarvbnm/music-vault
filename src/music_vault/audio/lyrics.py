@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from xml.sax.saxutils import escape as xml_escape
+from xml.sax.saxutils import quoteattr as xml_quoteattr
 
-from ..domain.models import LyricLine, LyricsDocument, LyricsLayout, LyricsRubyMode
+from ..domain.models import LyricLine, LyricsDocument, LyricsFormat, LyricsLayout, LyricsRubyMode, LyricWord
 from ..domain.utils import (
     DEFAULT_RUBY_TEMPLATE,
+    iter_ruby_tokens,
     render_ruby_inline,
     render_ruby_reading,
     validate_ruby_template,
@@ -34,6 +37,25 @@ def format_timestamp(ms: int) -> str:
     minutes, rem = divmod(ms, 60_000)
     seconds, millis = divmod(rem, 1_000)
     return f"[{minutes:02d}:{seconds:02d}.{millis:03d}]"
+
+
+def format_elrc_word_timestamp(ms: int) -> str:
+    """Format milliseconds as ELRC word tag <mm:ss.xxx>."""
+    ms = max(0, int(ms))
+    minutes, rem = divmod(ms, 60_000)
+    seconds, millis = divmod(rem, 1_000)
+    return f"<{minutes:02d}:{seconds:02d}.{millis:03d}>"
+
+
+def format_ttml_timestamp(ms: int) -> str:
+    """Format milliseconds as TTML timestamp (mm:ss.xxx or hh:mm:ss.xxx)."""
+    ms = max(0, int(ms))
+    hours, rem = divmod(ms, 3_600_000)
+    minutes, rem = divmod(rem, 60_000)
+    seconds, millis = divmod(rem, 1_000)
+    if hours > 0:
+        return f"{hours:02d}:{minutes:02d}:{seconds:02d}.{millis:03d}"
+    return f"{minutes:02d}:{seconds:02d}.{millis:03d}"
 
 
 def _parse_ts_ms(m: re.Match[str]) -> int:
@@ -98,15 +120,280 @@ def parse_lrc(
     return LyricsDocument(origin=origin, lines=lines)
 
 
-def _pick_translation(translations: dict[str, str], preferred_lang: str = "") -> str:
+def _pick_translation_pair(translations: dict[str, str], preferred_lang: str = "") -> tuple[str, str]:
     if not translations:
-        return ""
+        return "", ""
     if preferred_lang and preferred_lang in translations:
-        return translations[preferred_lang].strip()
-    for val in translations.values():
+        val = translations[preferred_lang].strip()
+        if val:
+            return preferred_lang, val
+    for lang, val in translations.items():
         if val and val.strip():
-            return val.strip()
-    return ""
+            return lang, val.strip()
+    return "", ""
+
+
+def _pick_translation(translations: dict[str, str], preferred_lang: str = "") -> str:
+    return _pick_translation_pair(translations, preferred_lang)[1]
+
+
+def align_ruby_to_words(line_ruby: str | None, words: list[LyricWord]) -> list[str | None]:
+    """Align line-level {base|reading} annotations onto word spans without splitting tokens."""
+    result: list[str | None] = [w.ruby if w.ruby else None for w in words]
+    if not line_ruby or not words:
+        return result
+
+    spans: list[tuple[int, int, str, str | None]] = []
+    cursor = 0
+    for base, reading in iter_ruby_tokens(line_ruby):
+        end = cursor + len(base)
+        spans.append((cursor, end, base, reading))
+        cursor = end
+
+    word_cursor = 0
+    for idx, word in enumerate(words):
+        w_start = word_cursor
+        w_end = w_start + len(word.text)
+        word_cursor = w_end
+        if result[idx] is not None:
+            continue
+        parts: list[str] = []
+        ok = True
+        for s_start, s_end, base, reading in spans:
+            if s_end <= w_start or s_start >= w_end:
+                continue
+            if s_start < w_start or s_end > w_end:
+                if reading is not None:
+                    ok = False
+                    break
+                parts.append(base[max(0, w_start - s_start) : min(len(base), w_end - s_start)])
+            elif reading is not None:
+                parts.append(f"{{{base}|{reading}}}")
+            else:
+                parts.append(base)
+        if ok and parts:
+            result[idx] = "".join(parts)
+    return result
+
+
+def _render_word_text(
+    word: LyricWord,
+    aligned_ruby: str | None,
+    *,
+    ruby_mode: LyricsRubyMode,
+    ruby_template: str,
+) -> str:
+    if ruby_mode == "inline" and aligned_ruby:
+        return render_ruby_inline(aligned_ruby, template=ruby_template)
+    if ruby_mode == "reading_only" and aligned_ruby:
+        return render_ruby_reading(aligned_ruby)
+    return word.text
+
+
+def _render_ttml_ruby_content(ruby_text: str) -> str:
+    parts: list[str] = []
+    for base, reading in iter_ruby_tokens(ruby_text):
+        esc_base = xml_escape(base)
+        if reading is None:
+            parts.append(esc_base)
+        else:
+            esc_read = xml_escape(reading)
+            parts.append(
+                f'<span tts:ruby="container">'
+                f'<span tts:ruby="base">{esc_base}</span>'
+                f'<span tts:ruby="textContainer"><span tts:ruby="text">{esc_read}</span></span>'
+                f"</span>"
+            )
+    return "".join(parts)
+
+
+def compile_elrc(
+    doc: LyricsDocument,
+    *,
+    layout: LyricsLayout = "same_ts",
+    include_translation: bool = True,
+    trans_lang: str = "",
+    ruby_mode: LyricsRubyMode = "none",
+    ruby_template: str = DEFAULT_RUBY_TEMPLATE,
+    inline_separator: str = " / ",
+) -> str:
+    """Compile structured LyricsDocument to Enhanced LRC (ELRC) with word timestamps."""
+    if ruby_mode == "inline":
+        validate_ruby_template(ruby_template)
+
+    out: list[str] = []
+    for line in doc.lines:
+        ts = format_timestamp(line.start_ms)
+        if line.words:
+            aligned = align_ruby_to_words(line.ruby, line.words)
+            chunks: list[str] = []
+            for word, w_ruby in zip(line.words, aligned):
+                w_txt = _render_word_text(word, w_ruby, ruby_mode=ruby_mode, ruby_template=ruby_template)
+                chunks.append(f"{format_elrc_word_timestamp(word.start_ms)}{w_txt}")
+            last_word = line.words[-1]
+            if last_word.end_ms is not None and last_word.end_ms > last_word.start_ms:
+                chunks.append(format_elrc_word_timestamp(last_word.end_ms))
+            primary = "".join(chunks)
+            layers = [primary]
+            if ruby_mode == "separate_line" and line.ruby:
+                reading = render_ruby_reading(line.ruby)
+                if reading and reading != line.text:
+                    layers.append(reading)
+        elif ruby_mode == "inline" and line.ruby:
+            layers = [render_ruby_inline(line.ruby, template=ruby_template)]
+        elif ruby_mode == "reading_only" and line.ruby:
+            layers = [render_ruby_reading(line.ruby)]
+        elif ruby_mode == "separate_line":
+            layers = [line.text]
+            if line.ruby:
+                reading = render_ruby_reading(line.ruby)
+                if reading and reading != line.text:
+                    layers.append(reading)
+        else:
+            layers = [line.text]
+
+        if include_translation:
+            trans = _pick_translation(line.translations, trans_lang)
+            if trans:
+                layers.append(trans)
+
+        if layout == "inline":
+            out.append(f"{ts}{inline_separator.join(layers)}")
+        else:
+            for layer in layers:
+                out.append(f"{ts}{layer}")
+    return "\n".join(out)
+
+
+def compile_ttml(
+    doc: LyricsDocument,
+    *,
+    include_translation: bool = True,
+    trans_lang: str = "",
+    ruby_mode: LyricsRubyMode = "none",
+    duration_ms: int | None = None,
+) -> str:
+    """Compile structured LyricsDocument to TTML (with tts:ruby, word spans, x-roman, x-translation)."""
+    if not doc.lines:
+        return ""
+
+    has_words = any(bool(line.words) for line in doc.lines)
+    timing = "Word" if has_words else "Line"
+    lang_attr = f" xml:lang={xml_quoteattr(doc.lang.strip())}" if doc.lang.strip() else ""
+
+    lines_out: list[str] = [
+        '<?xml version="1.0" encoding="utf-8"?>',
+        (
+            '<tt xmlns="http://www.w3.org/ns/ttml" '
+            'xmlns:ttm="http://www.w3.org/ns/ttml#metadata" '
+            'xmlns:tts="http://www.w3.org/ns/ttml#styling" '
+            'xmlns:itunes="http://music.apple.com/lyric-ttml-internal"'
+            f"{lang_attr} itunes:timing={xml_quoteattr(timing)}>"
+        ),
+        "  <body>",
+        "    <div>",
+    ]
+
+    for idx, line in enumerate(doc.lines):
+        next_start = doc.lines[idx + 1].start_ms if idx + 1 < len(doc.lines) else None
+        if line.end_ms is not None and line.end_ms >= line.start_ms:
+            end_ms = line.end_ms
+        elif line.words and line.words[-1].end_ms is not None and line.words[-1].end_ms >= line.start_ms:
+            end_ms = line.words[-1].end_ms
+        elif next_start is not None and next_start > line.start_ms:
+            end_ms = next_start
+        elif duration_ms is not None and duration_ms > line.start_ms:
+            end_ms = duration_ms
+        else:
+            end_ms = line.start_ms + 5000
+
+        begin_attr = xml_quoteattr(format_ttml_timestamp(line.start_ms))
+        end_attr = xml_quoteattr(format_ttml_timestamp(end_ms))
+
+        inner_parts: list[str] = []
+        if line.words:
+            aligned = align_ruby_to_words(line.ruby, line.words)
+            for w_idx, (word, w_ruby) in enumerate(zip(line.words, aligned)):
+                if word.end_ms is not None and word.end_ms >= word.start_ms:
+                    w_end = word.end_ms
+                elif w_idx + 1 < len(line.words):
+                    w_end = max(word.start_ms, line.words[w_idx + 1].start_ms)
+                else:
+                    w_end = max(word.start_ms, end_ms)
+                if ruby_mode == "inline" and w_ruby:
+                    w_content = _render_ttml_ruby_content(w_ruby)
+                elif ruby_mode == "reading_only" and w_ruby:
+                    w_content = xml_escape(render_ruby_reading(w_ruby))
+                else:
+                    w_content = xml_escape(word.text)
+                inner_parts.append(
+                    f"<span begin={xml_quoteattr(format_ttml_timestamp(word.start_ms))} "
+                    f"end={xml_quoteattr(format_ttml_timestamp(w_end))}>{w_content}</span>"
+                )
+        elif ruby_mode == "inline" and line.ruby:
+            inner_parts.append(_render_ttml_ruby_content(line.ruby))
+        elif ruby_mode == "reading_only" and line.ruby:
+            inner_parts.append(xml_escape(render_ruby_reading(line.ruby)))
+        else:
+            inner_parts.append(xml_escape(line.text))
+
+        if ruby_mode == "separate_line" and line.ruby:
+            reading = render_ruby_reading(line.ruby)
+            if reading and reading != line.text:
+                inner_parts.append(f'<span ttm:role="x-roman">{xml_escape(reading)}</span>')
+
+        if include_translation:
+            t_lang, t_text = _pick_translation_pair(line.translations, trans_lang)
+            if t_text:
+                t_lang_attr = f" xml:lang={xml_quoteattr(t_lang)}" if t_lang and t_lang != "trans" else ""
+                inner_parts.append(f'<span ttm:role="x-translation"{t_lang_attr}>{xml_escape(t_text)}</span>')
+
+        lines_out.append(f"      <p begin={begin_attr} end={end_attr}>{''.join(inner_parts)}</p>")
+
+    lines_out.extend(["    </div>", "  </body>", "</tt>"])
+    return "\n".join(lines_out)
+
+
+def compile_lyrics(
+    doc: LyricsDocument,
+    *,
+    fmt: LyricsFormat = "lrc",
+    layout: LyricsLayout = "same_ts",
+    include_translation: bool = True,
+    trans_lang: str = "",
+    ruby_mode: LyricsRubyMode = "none",
+    ruby_template: str = DEFAULT_RUBY_TEMPLATE,
+    inline_separator: str = " / ",
+    duration_ms: int | None = None,
+) -> str:
+    """Dispatch lyrics compilation to LRC, ELRC, or TTML format."""
+    if fmt == "ttml":
+        return compile_ttml(
+            doc,
+            include_translation=include_translation,
+            trans_lang=trans_lang,
+            ruby_mode=ruby_mode,
+            duration_ms=duration_ms,
+        )
+    if fmt == "elrc":
+        return compile_elrc(
+            doc,
+            layout=layout,
+            include_translation=include_translation,
+            trans_lang=trans_lang,
+            ruby_mode=ruby_mode,
+            ruby_template=ruby_template,
+            inline_separator=inline_separator,
+        )
+    return compile_lrc(
+        doc,
+        layout=layout,
+        include_translation=include_translation,
+        trans_lang=trans_lang,
+        ruby_mode=ruby_mode,
+        ruby_template=ruby_template,
+        inline_separator=inline_separator,
+    )
 
 
 def compile_lrc(

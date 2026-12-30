@@ -34,7 +34,7 @@ EDITABLE_META_SET = frozenset(EDITABLE_META_FIELDS)
 SCRAPE_FIELDS_SET = frozenset(set(EDITABLE_META_FIELDS) - {"external_ids"} | {"cover"})
 VIEW_CHOICES = ("all", "missing_cover", "missing_lyrics", "missing_source")
 BATCH_VIEW_CHOICES = ("all", "missing_cover", "missing_lyrics")
-SCHEMA_TARGETS = ("lyrics", "track-patch", "export-profile")
+SCHEMA_TARGETS = ("lyrics", "lyrics-patch", "track-patch", "export-profile")
 
 
 class CliError(Exception):

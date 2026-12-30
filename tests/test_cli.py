@@ -165,7 +165,7 @@ def test_zero_qt_help_schema_and_error_contract(tmp_path: Path, capsys: Any) -> 
     assert err["error"]["code"] == "NOT_FOUND"
 
     # Schema self-discovery
-    for target in ("lyrics", "track-patch", "export-profile"):
+    for target in ("lyrics", "lyrics-patch", "track-patch", "export-profile"):
         code, out, err = _run_cli(capsys, g, ["schema", target])
         assert code == 0 and err is None
         assert out["target"] == target
@@ -314,6 +314,78 @@ def test_cli_full_offline_library_and_export_loop(tmp_path: Path, capsys: Any) -
         ["track", "lyrics", "export", tid, "--ruby-mode", "separate_line", "--no-translation"],
     )
     assert code == 0 and lrc_sep["lrc"].splitlines() == ["[00:01.000]漢字の歌", "[00:01.000]かんじのうた"]
+
+    # Export TTML & ELRC via CLI
+    code, ttml_out, _ = _run_cli(
+        capsys,
+        g,
+        ["track", "lyrics", "export", tid, "--format", "ttml", "--ruby-mode", "inline", "--trans-lang", "zh"],
+    )
+    assert code == 0 and ttml_out["format"] == "ttml"
+    assert 'tts:ruby="text">かんじ</span>' in ttml_out["content"]
+    assert ttml_out["lrc"] == ttml_out["content"]
+
+    code, elrc_out, _ = _run_cli(
+        capsys,
+        g,
+        ["track", "lyrics", "export", tid, "--format", "elrc", "--ruby-mode", "inline", "--trans-lang", "zh"],
+    )
+    assert code == 0 and elrc_out["format"] == "elrc" and "漢字(かんじ)の歌(うた)" in elrc_out["content"]
+
+    # track list has_ruby & --missing-field ruby
+    code, has_ruby_list, _ = _run_cli(capsys, g, ["track", "list", "--fields", "track_id,title,has_ruby"])
+    assert code == 0
+    row_with_ruby = next(r for r in has_ruby_list["tracks"] if r["track_id"] == tid)
+    assert row_with_ruby["has_ruby"] is True
+    code, missing_ruby_list, _ = _run_cli(
+        capsys, g, ["track", "list", "--missing-field", "ruby", "--fields", "track_id,has_ruby"]
+    )
+    assert code == 0 and missing_ruby_list["count"] == 1
+    assert all(r["track_id"] != tid for r in missing_ruby_list["tracks"])
+
+    # track lyrics patch: incremental update preserves untouched fields & supports clear
+    patch_path = tmp_path / "lyr_patch.json"
+    patch_path.write_text(
+        json.dumps(
+            {
+                "lines": [
+                    {
+                        "start_ms": 1000,
+                        "translations": {"en": "Song of Kanji", "zh": None},
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    code, patched, _ = _run_cli(capsys, g, ["track", "lyrics", "patch", tid, str(patch_path), "--lang", "ja"])
+    assert code == 0 and patched["patched_lines"] == 1
+    p_line = patched["lyrics"]["lines"][0]
+    assert p_line["ruby"] == "{漢字|かんじ}の{歌|うた}"
+    assert p_line["translations"] == {"en": "Song of Kanji"}
+
+    # Patch clearing ruby updates has_ruby in cache immediately
+    clear_ruby_patch = tmp_path / "clear_ruby.json"
+    clear_ruby_patch.write_text(json.dumps({"lines": [{"index": 0, "ruby": None}]}), encoding="utf-8")
+    code, cleared, _ = _run_cli(capsys, g, ["track", "lyrics", "patch", tid, str(clear_ruby_patch)])
+    assert code == 0 and cleared["lyrics"]["lines"][0]["ruby"] is None
+    code, missing_after, _ = _run_cli(
+        capsys, g, ["track", "list", "--missing-field", "ruby", "--fields", "track_id,has_ruby"]
+    )
+    assert code == 0 and missing_after["count"] == 2
+
+    # Patch error boundaries
+    code, _, err = _run_cli(capsys, g, ["track", "lyrics", "patch", tid])
+    assert code == 2 and err["error"]["code"] == "USAGE_ERROR"
+    bad_idx = tmp_path / "bad_idx.json"
+    bad_idx.write_text(json.dumps({"lines": [{"index": 99, "ruby": None}]}), encoding="utf-8")
+    code, _, err = _run_cli(capsys, g, ["track", "lyrics", "patch", tid, str(bad_idx)])
+    assert code == 3 and err["error"]["code"] == "NOT_FOUND"
+    bad_no_sel = tmp_path / "bad_no_sel.json"
+    bad_no_sel.write_text(json.dumps({"lines": [{"ruby": None}]}), encoding="utf-8")
+    code, _, err = _run_cli(capsys, g, ["track", "lyrics", "patch", tid, str(bad_no_sel)])
+    assert code == 2 and err["error"]["code"] == "VALIDATION_ERROR"
 
     # UTF-8 Japanese JSON via stdin subprocess + UTF-8 BOM JSON file
     bom_lyr = tmp_path / "bom_lyr.json"
@@ -734,3 +806,63 @@ for line in sys.stdin:
 
     export_state = json.loads((ws_dir / "export-state.json").read_text(encoding="utf-8"))
     assert export_state["records"] == {}
+
+
+def test_cache_db_migrates_legacy_schema_without_has_ruby(tmp_path: Path) -> None:
+    import sqlite3
+
+    from music_vault.domain.models import LyricLine, LyricsDocument
+    from music_vault.storage.cache_db import LocalCacheDB
+    from music_vault.storage.workspace import Workspace
+
+    db_path = tmp_path / "legacy_cache.sqlite3"
+    with sqlite3.connect(str(db_path)) as conn:
+        conn.execute(
+            """
+            CREATE TABLE tracks (
+                workspace_key TEXT NOT NULL,
+                track_id TEXT NOT NULL,
+                source_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                artists_json TEXT NOT NULL,
+                composers_json TEXT NOT NULL,
+                album TEXT NOT NULL,
+                genres_json TEXT NOT NULL,
+                year TEXT NOT NULL,
+                source_format TEXT NOT NULL,
+                duration_ms INTEGER,
+                cover_hash TEXT,
+                has_cover INTEGER NOT NULL,
+                has_lyrics INTEGER NOT NULL,
+                is_missing INTEGER NOT NULL,
+                comment TEXT NOT NULL,
+                meta_mtime REAL NOT NULL,
+                PRIMARY KEY (workspace_key, track_id)
+            )
+            """
+        )
+
+    ws = Workspace(tmp_path / "ws")
+    from music_vault.domain.models import TrackMeta, TrackSourceRef
+
+    meta = TrackMeta(
+        track_id="trk_legacy",
+        title="Legacy Song",
+        source=TrackSourceRef(
+            source_id="src_1",
+            rel_path="legacy.mp3",
+            format="mp3",
+            size_bytes=123,
+            fast_sha256="a" * 64,
+        ),
+    )
+    ws.save_track_meta(meta)
+    ws.save_lyrics(
+        "trk_legacy",
+        LyricsDocument(lines=[LyricLine(start_ms=1000, text="春", ruby="{春|はる}")]),
+    )
+
+    migrated_db = LocalCacheDB(db_path)
+    migrated_db.sync_workspace(ws)
+    rows = migrated_db.query_tracks(ws.workspace_key)
+    assert len(rows) == 1 and rows[0]["has_ruby"] is True

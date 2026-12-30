@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import cast
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -26,13 +27,15 @@ from PySide6.QtWidgets import (
 
 from ...audio.exporter import format_export_rel_path
 from ...audio.loudness import describe_export_behavior
-from ...audio.lyrics import compile_lrc
+from ...audio.lyrics import compile_lyrics
 from ...domain.models import (
     ExportProfile,
     LyricLine,
     LyricsDocument,
+    LyricsFormat,
     LyricsLayout,
     LyricsRubyMode,
+    LyricWord,
     TrackMeta,
     TrackSourceRef,
 )
@@ -93,6 +96,12 @@ _LYRICS_MODE_OPTIONS = [
     ("不导出歌词", "none"),
 ]
 
+_LYRICS_FORMAT_OPTIONS = [
+    ("标准 LRC（行级同步）", "lrc"),
+    ("增强 ELRC（逐字时间轴）", "elrc"),
+    ("TTML（上标注音 / 逐字）", "ttml"),
+]
+
 _LYRICS_LAYOUT_OPTIONS = [
     ("同时间戳分行（主流/SPL）", "same_ts"),
     ("单行拼接（ / 分隔）", "inline"),
@@ -100,7 +109,7 @@ _LYRICS_LAYOUT_OPTIONS = [
 
 _LYRICS_RUBY_MODE_OPTIONS = [
     ("关闭", "none"),
-    ("行内注音（自定义模板）", "inline"),
+    ("行内注音（自定义模板 / TTML Ruby）", "inline"),
     ("独立假名行", "separate_line"),
     ("仅假名", "reading_only"),
 ]
@@ -110,8 +119,14 @@ _SAMPLE_LYRICS = LyricsDocument(
     lines=[
         LyricLine(
             start_ms=12_340,
+            end_ms=15_800,
             text="春の風が吹く",
             ruby="{春|はる}の{風|かぜ}が{吹|ふ}く",
+            words=[
+                LyricWord(start_ms=12_340, end_ms=13_200, text="春の"),
+                LyricWord(start_ms=13_200, end_ms=14_500, text="風が"),
+                LyricWord(start_ms=14_500, end_ms=15_800, text="吹く"),
+            ],
             translations={"zh": "春风吹拂"},
         )
     ],
@@ -271,6 +286,10 @@ class ExportProfilesDialog(QDialog):
         _fill_combo(self.lyr_mode_combo, _LYRICS_MODE_OPTIONS)
         self.lyr_mode_combo.currentIndexChanged.connect(self._on_strategy_changed)
 
+        self.lyr_format_combo = QComboBox()
+        _fill_combo(self.lyr_format_combo, _LYRICS_FORMAT_OPTIONS)
+        self.lyr_format_combo.currentIndexChanged.connect(self._on_strategy_changed)
+
         self.lyr_ruby_mode_combo = QComboBox()
         _fill_combo(self.lyr_ruby_mode_combo, _LYRICS_RUBY_MODE_OPTIONS)
         self.lyr_ruby_mode_combo.currentIndexChanged.connect(self._on_strategy_changed)
@@ -299,9 +318,11 @@ class ExportProfilesDialog(QDialog):
 
         self.lyr_preview_lbl = QLabel("")
         self.lyr_preview_lbl.setObjectName("monoText")
+        self.lyr_preview_lbl.setTextFormat(Qt.TextFormat.PlainText)
         self.lyr_preview_lbl.setWordWrap(True)
 
         f3.addRow("歌词输出", self.lyr_mode_combo)
+        f3.addRow("歌词格式", self.lyr_format_combo)
         f3.addRow("假名注音", self.lyr_ruby_mode_combo)
         f3.addRow("注音模板", self.lyr_ruby_tpl_combo)
         f3.addRow("译文选项", self.lyr_trans_chk)
@@ -363,6 +384,7 @@ class ExportProfilesDialog(QDialog):
                 sample_rate=int(sr_data) if sr_data is not None else None,
                 include_composers_in_artists=self.inc_comp_chk.isChecked(),
                 lyrics_mode=str(self.lyr_mode_combo.currentData() or "embed"),
+                lyrics_format=str(self.lyr_format_combo.currentData() or "lrc"),
                 lyrics_layout=str(self.lyr_layout_combo.currentData() or "same_ts"),
                 lyrics_include_translation=self.lyr_trans_chk.isChecked(),
                 lyrics_translation_lang=self.lyr_lang_edit.text().strip(),
@@ -404,17 +426,21 @@ class ExportProfilesDialog(QDialog):
         self.sr_combo.setEnabled(can_reencode)
 
         has_lyr = lyr_val != "none"
+        lyr_fmt_val = str(self.lyr_format_combo.currentData() or "lrc")
+        is_ttml = lyr_fmt_val == "ttml"
         ruby_mode_val = str(self.lyr_ruby_mode_combo.currentData() or "none")
-        is_inline_ruby = has_lyr and ruby_mode_val == "inline"
+        is_inline_ruby = has_lyr and ruby_mode_val == "inline" and not is_ttml
         has_trans = has_lyr and self.lyr_trans_chk.isChecked()
-        needs_layout = has_lyr and (has_trans or ruby_mode_val == "separate_line")
+        needs_layout = has_lyr and (not is_ttml) and (has_trans or ruby_mode_val == "separate_line")
 
+        self.lyr_format_combo.setEnabled(has_lyr)
         self.lyr_ruby_mode_combo.setEnabled(has_lyr)
         self.lyr_ruby_tpl_combo.setEnabled(is_inline_ruby)
         self._lyrics_form.setRowVisible(self.lyr_ruby_tpl_combo, is_inline_ruby)
         self.lyr_trans_chk.setEnabled(has_lyr)
         self.lyr_lang_edit.setEnabled(has_trans)
         self.lyr_layout_combo.setEnabled(needs_layout)
+        self._lyrics_form.setRowVisible(self.lyr_layout_combo, has_lyr and not is_ttml)
 
         if not has_lyr:
             self.lyr_preview_lbl.setText("不导出歌词")
@@ -423,13 +449,15 @@ class ExportProfilesDialog(QDialog):
             try:
                 if is_inline_ruby:
                     validate_ruby_template(ruby_tpl_val)
-                preview_text = compile_lrc(
+                preview_text = compile_lyrics(
                     _SAMPLE_LYRICS,
+                    fmt=cast(LyricsFormat, lyr_fmt_val),
                     trans_lang=self.lyr_lang_edit.text().strip(),
                     layout=cast(LyricsLayout, str(self.lyr_layout_combo.currentData() or "same_ts")),
                     include_translation=self.lyr_trans_chk.isChecked(),
                     ruby_mode=cast(LyricsRubyMode, ruby_mode_val),
                     ruby_template=ruby_tpl_val,
+                    duration_ms=16_000,
                 )
                 self.lyr_preview_lbl.setText(preview_text)
             except ValueError as exc:
@@ -483,6 +511,7 @@ class ExportProfilesDialog(QDialog):
             self.lufs_spin,
             self.tp_spin,
             self.lyr_mode_combo,
+            self.lyr_format_combo,
             self.lyr_ruby_mode_combo,
             self.lyr_ruby_tpl_combo,
             self.lyr_trans_chk,
@@ -503,6 +532,7 @@ class ExportProfilesDialog(QDialog):
             self._set_sample_rate_combo(p.sample_rate)
             self.inc_comp_chk.setChecked(p.include_composers_in_artists)
             _select_combo_data(self.lyr_mode_combo, p.lyrics_mode)
+            _select_combo_data(self.lyr_format_combo, p.lyrics_format)
             _select_combo_data(self.lyr_ruby_mode_combo, p.lyrics_ruby_mode)
             self.lyr_ruby_tpl_combo.setCurrentText(p.lyrics_ruby_template)
             self.lyr_trans_chk.setChecked(p.lyrics_include_translation)
@@ -516,6 +546,7 @@ class ExportProfilesDialog(QDialog):
                 self.lufs_spin,
                 self.tp_spin,
                 self.lyr_mode_combo,
+                self.lyr_format_combo,
                 self.lyr_ruby_mode_combo,
                 self.lyr_ruby_tpl_combo,
                 self.lyr_trans_chk,

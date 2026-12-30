@@ -161,14 +161,19 @@ class Workspace:
         atomic_write_text(p, meta.model_dump_json(indent=2) + "\n")
         if update_cache and self.cache_db is not None:
             has_lyrics = False
+            has_ruby = False
             lp = self.track_lyrics_path(meta.track_id)
             if lp.is_file():
                 try:
-                    has_lyrics = bool(self.load_lyrics(meta.track_id).lines)
+                    doc = self.load_lyrics(meta.track_id)
+                    has_lyrics = bool(doc.lines)
+                    has_ruby = any(bool(ln.ruby) for ln in doc.lines)
                 except Exception:
                     has_lyrics = False
+                    has_ruby = False
+            eff_mtime = max(p.stat().st_mtime, lp.stat().st_mtime if lp.is_file() else 0.0)
             self.cache_db.upsert_track(
-                self.workspace_key, meta, has_lyrics=has_lyrics, meta_mtime=p.stat().st_mtime
+                self.workspace_key, meta, has_lyrics=has_lyrics, has_ruby=has_ruby, meta_mtime=eff_mtime
             )
 
     def delete_track_record(self, track_id: str) -> None:
@@ -191,11 +196,13 @@ class Workspace:
         if update_cache and self.cache_db is not None:
             mp = self.track_meta_path(track_id)
             if mp.is_file():
+                eff_mtime = max(mp.stat().st_mtime, p.stat().st_mtime)
                 self.cache_db.upsert_track(
                     self.workspace_key,
                     self.load_track_meta(track_id),
                     has_lyrics=bool(doc.lines),
-                    meta_mtime=mp.stat().st_mtime,
+                    has_ruby=any(bool(ln.ruby) for ln in doc.lines),
+                    meta_mtime=eff_mtime,
                 )
 
     def store_cover(self, data: bytes) -> str:

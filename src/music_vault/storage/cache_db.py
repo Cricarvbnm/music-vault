@@ -58,6 +58,7 @@ class LocalCacheDB:
                     cover_hash TEXT,
                     has_cover INTEGER NOT NULL,
                     has_lyrics INTEGER NOT NULL,
+                    has_ruby INTEGER NOT NULL DEFAULT 0,
                     is_missing INTEGER NOT NULL,
                     comment TEXT NOT NULL,
                     meta_mtime REAL NOT NULL,
@@ -101,6 +102,10 @@ class LocalCacheDB:
                     ON track_genres (workspace_key, genre);
                 """
             )
+            cols = {row["name"] for row in conn.execute("PRAGMA table_info(tracks)").fetchall()}
+            if "has_ruby" not in cols:
+                conn.execute("ALTER TABLE tracks ADD COLUMN has_ruby INTEGER NOT NULL DEFAULT 0")
+                conn.execute("UPDATE tracks SET meta_mtime = -1")
 
     @staticmethod
     def make_workspace_key(workspace_root: Path) -> str:
@@ -112,6 +117,7 @@ class LocalCacheDB:
         workspace_key: str,
         meta: TrackMeta,
         has_lyrics: bool,
+        has_ruby: bool = False,
         meta_mtime: float = 0.0,
     ) -> None:
         with self._connect() as conn:
@@ -120,9 +126,9 @@ class LocalCacheDB:
                 INSERT INTO tracks (
                     workspace_key, track_id, source_id, title, artists_json,
                     composers_json, album, genres_json, year, source_format,
-                    duration_ms, cover_hash, has_cover, has_lyrics, is_missing,
+                    duration_ms, cover_hash, has_cover, has_lyrics, has_ruby, is_missing,
                     comment, meta_mtime
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(workspace_key, track_id) DO UPDATE SET
                     source_id=excluded.source_id,
                     title=excluded.title,
@@ -136,6 +142,7 @@ class LocalCacheDB:
                     cover_hash=excluded.cover_hash,
                     has_cover=excluded.has_cover,
                     has_lyrics=excluded.has_lyrics,
+                    has_ruby=excluded.has_ruby,
                     is_missing=excluded.is_missing,
                     comment=excluded.comment,
                     meta_mtime=excluded.meta_mtime
@@ -155,6 +162,7 @@ class LocalCacheDB:
                     meta.cover_hash,
                     1 if meta.cover_hash else 0,
                     1 if has_lyrics else 0,
+                    1 if has_ruby else 0,
                     1 if meta.source.missing else 0,
                     meta.comment,
                     meta_mtime,
@@ -214,7 +222,8 @@ class LocalCacheDB:
                 continue
             tid = child.name
             seen.add(tid)
-            mtime = meta_path.stat().st_mtime
+            lp = child / "lyrics.json"
+            mtime = max(meta_path.stat().st_mtime, lp.stat().st_mtime if lp.is_file() else 0.0)
             if not force and tid in existing and abs(existing[tid] - mtime) < 1e-6:
                 continue
             try:
@@ -222,13 +231,16 @@ class LocalCacheDB:
             except Exception:
                 continue
             has_lyrics = False
-            lp = child / "lyrics.json"
+            has_ruby = False
             if lp.is_file():
                 try:
-                    has_lyrics = bool(workspace.load_lyrics(tid).lines)
+                    doc = workspace.load_lyrics(tid)
+                    has_lyrics = bool(doc.lines)
+                    has_ruby = any(bool(ln.ruby) for ln in doc.lines)
                 except Exception:
                     has_lyrics = False
-            self.upsert_track(ws_key, meta, has_lyrics=has_lyrics, meta_mtime=mtime)
+                    has_ruby = False
+            self.upsert_track(ws_key, meta, has_lyrics=has_lyrics, has_ruby=has_ruby, meta_mtime=mtime)
             updated += 1
 
         deleted_ids = set(existing.keys()) - seen
@@ -288,6 +300,7 @@ class LocalCacheDB:
                 "cover_hash": r["cover_hash"],
                 "has_cover": bool(r["has_cover"]),
                 "has_lyrics": bool(r["has_lyrics"]),
+                "has_ruby": bool(r["has_ruby"]),
                 "is_missing": bool(r["is_missing"]),
             }
             for r in rows

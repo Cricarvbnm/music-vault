@@ -19,7 +19,7 @@ from .ffmpeg_tools import (
 )
 from .formats import get_handler_by_format
 from .loudness import REPLAYGAIN_STANDARD_LUFS, retarget_loudness_info
-from .lyrics import compile_lrc
+from .lyrics import compile_lyrics
 
 if TYPE_CHECKING:
     from ..storage.workspace import Workspace
@@ -77,6 +77,7 @@ def _tag_hash(
             "loudness": profile.loudness,
             "target_lufs": profile.target_lufs if profile.loudness == "replaygain" else None,
             "lyrics_mode": profile.lyrics_mode,
+            "lyrics_format": profile.lyrics_format,
             "lyrics_layout": profile.lyrics_layout,
             "lyrics_include_translation": profile.lyrics_include_translation,
             "lyrics_translation_lang": profile.lyrics_translation_lang,
@@ -131,12 +132,28 @@ def render_export_path(
     return base_dir / Path(*rel.split("/"))
 
 
-def _sync_sidecar_lrc(audio_path: Path, lyrics_text: str | None, lyrics_mode: str) -> None:
+def _sync_sidecar_lyrics(
+    audio_path: Path, lyrics_text: str | None, lyrics_mode: str, lyrics_format: str
+) -> None:
     lrc_path = audio_path.with_suffix(".lrc")
+    ttml_path = audio_path.with_suffix(".ttml")
+    target_path = ttml_path if lyrics_format == "ttml" else lrc_path
+    stale_path = lrc_path if lyrics_format == "ttml" else ttml_path
     if lyrics_mode in ("sidecar", "both") and lyrics_text and lyrics_text.strip():
-        lrc_path.write_text(lyrics_text, encoding="utf-8")
-    elif lyrics_mode in ("embed", "none") and lrc_path.exists():
-        lrc_path.unlink(missing_ok=True)
+        target_path.write_text(lyrics_text, encoding="utf-8")
+        if stale_path.exists():
+            stale_path.unlink(missing_ok=True)
+    elif lyrics_mode in ("embed", "none"):
+        for p in (lrc_path, ttml_path):
+            if p.exists():
+                p.unlink(missing_ok=True)
+
+
+def _cleanup_sidecars(audio_path: Path) -> None:
+    for ext in (".lrc", ".ttml"):
+        sidecar = audio_path.with_suffix(ext)
+        if sidecar.exists():
+            sidecar.unlink(missing_ok=True)
 
 
 def export_track(
@@ -160,13 +177,15 @@ def export_track(
 
     doc = workspace.load_lyrics(track_id)
     lyrics_text = (
-        compile_lrc(
+        compile_lyrics(
             doc,
+            fmt=profile.lyrics_format,
             layout=profile.lyrics_layout,
             include_translation=profile.lyrics_include_translation,
             trans_lang=profile.lyrics_translation_lang,
             ruby_mode=profile.lyrics_ruby_mode,
             ruby_template=profile.lyrics_ruby_template,
+            duration_ms=meta.source.duration_ms,
         )
         if doc.lines
         else None
@@ -226,10 +245,8 @@ def export_track(
 
         if prev_path != target_path and prev_path.exists():
             prev_path.unlink(missing_ok=True)
-            prev_lrc = prev_path.with_suffix(".lrc")
-            if prev_lrc.exists():
-                prev_lrc.unlink(missing_ok=True)
-        _sync_sidecar_lrc(target_path, lyrics_text, profile.lyrics_mode)
+            _cleanup_sidecars(prev_path)
+        _sync_sidecar_lyrics(target_path, lyrics_text, profile.lyrics_mode, profile.lyrics_format)
 
         state.records[rec_key] = ExportRecord(
             profile_id=profile_id,
@@ -267,10 +284,8 @@ def export_track(
 
     if prev_path is not None and prev_path != target_path and prev_path.exists():
         prev_path.unlink(missing_ok=True)
-        prev_lrc = prev_path.with_suffix(".lrc")
-        if prev_lrc.exists():
-            prev_lrc.unlink(missing_ok=True)
-    _sync_sidecar_lrc(target_path, lyrics_text, profile.lyrics_mode)
+        _cleanup_sidecars(prev_path)
+    _sync_sidecar_lyrics(target_path, lyrics_text, profile.lyrics_mode, profile.lyrics_format)
 
     state.records[rec_key] = ExportRecord(
         profile_id=profile_id,

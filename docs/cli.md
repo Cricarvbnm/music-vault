@@ -23,6 +23,7 @@ Inspect exact JSON Schemas before constructing payloads:
 
 ```bash
 music-vault schema lyrics
+music-vault schema lyrics-patch
 music-vault schema track-patch
 music-vault schema export-profile
 ```
@@ -42,6 +43,7 @@ music-vault folder scan --all
 
 # Query, measure, edit & delete tracks
 music-vault track list --view missing_lyrics --format flac --missing-field year,genres --sort duration --desc --fields track_id,title,duration_ms
+music-vault track list --missing-field ruby --fields track_id,title,has_ruby
 music-vault track show <track_id>
 music-vault track loudness <track_id> --target-lufs -14.0
 music-vault track edit <track_id> --album "" --artist "Artist A" --artist "Artist B" --dry-run
@@ -51,11 +53,15 @@ music-vault track cover <track_id> --export out.png
 music-vault track cover <track_id> --clear
 music-vault track delete --orphaned --dry-run
 
-# Structured multi-language lyrics (with optional ruby syntax: {漢字|かんじ})
+# Structured multi-language lyrics (supports ruby syntax: {漢字|かんじ} and word timings)
 music-vault track lyrics show <track_id>
 music-vault track lyrics set <track_id> lyrics.json
+music-vault track lyrics patch <track_id> patch.json --dry-run
+music-vault track lyrics patch <track_id> --lang ja
 music-vault track lyrics import <track_id> song.lrc --translation zh=song.zh.lrc --lang ja
 music-vault track lyrics export <track_id> --layout same_ts --trans-lang zh --ruby-mode inline --ruby-template "{base}({reading})"
+music-vault track lyrics export <track_id> --format elrc --ruby-mode inline --trans-lang zh
+music-vault track lyrics export <track_id> --format ttml --ruby-mode inline --trans-lang zh
 music-vault track lyrics export <track_id> --layout inline --no-translation --ruby-mode separate_line
 music-vault track lyrics clear <track_id>
 
@@ -107,6 +113,7 @@ music-vault gui
 
 ```bash
 music-vault schema lyrics
+music-vault schema lyrics-patch
 music-vault schema track-patch
 music-vault schema export-profile
 ```
@@ -126,6 +133,7 @@ music-vault folder scan --all
 
 # 曲目查询、响度测量、编辑与清理
 music-vault track list --view missing_lyrics --format flac --missing-field year,genres --sort duration --desc --fields track_id,title,duration_ms
+music-vault track list --missing-field ruby --fields track_id,title,has_ruby
 music-vault track show <track_id>
 music-vault track loudness <track_id> --target-lufs -14.0
 music-vault track edit <track_id> --album "" --artist "Artist A" --artist "Artist B" --dry-run
@@ -135,11 +143,15 @@ music-vault track cover <track_id> --export out.png
 music-vault track cover <track_id> --clear
 music-vault track delete --orphaned --dry-run
 
-# 结构化多语歌词（支持 ruby 注音：{漢字|かんじ}）
+# 结构化多语歌词（支持 ruby 注音：{漢字|かんじ} 与逐字时间轴）
 music-vault track lyrics show <track_id>
 music-vault track lyrics set <track_id> lyrics.json
+music-vault track lyrics patch <track_id> patch.json --dry-run
+music-vault track lyrics patch <track_id> --lang ja
 music-vault track lyrics import <track_id> song.lrc --translation zh=song.zh.lrc --lang ja
 music-vault track lyrics export <track_id> --layout same_ts --trans-lang zh --ruby-mode inline --ruby-template "{base}({reading})"
+music-vault track lyrics export <track_id> --format elrc --ruby-mode inline --trans-lang zh
+music-vault track lyrics export <track_id> --format ttml --ruby-mode inline --trans-lang zh
 music-vault track lyrics export <track_id> --layout inline --no-translation --ruby-mode separate_line
 music-vault track lyrics clear <track_id>
 
