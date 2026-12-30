@@ -149,9 +149,7 @@ class Workspace:
     def list_track_ids(self) -> list[str]:
         if not self.tracks_dir.exists():
             return []
-        return sorted(
-            p.name for p in self.tracks_dir.iterdir() if p.is_dir() and (p / "meta.json").is_file()
-        )
+        return sorted(p.name for p in self.tracks_dir.iterdir() if p.is_dir() and (p / "meta.json").is_file())
 
     def load_track_meta(self, track_id: str) -> TrackMeta:
         data = json.loads(self.track_meta_path(track_id).read_text(encoding="utf-8"))
@@ -169,7 +167,9 @@ class Workspace:
                     has_lyrics = bool(self.load_lyrics(meta.track_id).lines)
                 except Exception:
                     has_lyrics = False
-            self.cache_db.upsert_track(self.workspace_key, meta, has_lyrics=has_lyrics, meta_mtime=p.stat().st_mtime)
+            self.cache_db.upsert_track(
+                self.workspace_key, meta, has_lyrics=has_lyrics, meta_mtime=p.stat().st_mtime
+            )
 
     def delete_track_record(self, track_id: str) -> None:
         """Remove track metadata record from workspace ONLY (never touches source audio)."""

@@ -407,7 +407,9 @@ class ScrapeDialog(QDialog):
             self._meta_traces = list(traces)
             self._meta_notes = []
             errs = [t for t in traces if not t.ok]
-            self.meta_status.setText(f"找到 {len(cands)} 条候选" + (f"（{len(errs)} 个源出错）" if errs else ""))
+            self.meta_status.setText(
+                f"找到 {len(cands)} 条候选" + (f"（{len(errs)} 个源出错）" if errs else "")
+            )
             self._refresh_meta_log()
             if errs and len(errs) == len(traces):
                 self.meta_log_view.setVisible(True)
@@ -470,8 +472,7 @@ class ScrapeDialog(QDialog):
             self._active_meta_cand = detailed
             self._active_cover_bytes = cov_bytes
             self.cand_detail_lbl.setText(
-                f"来源：{detailed.source_id}   匹配度：{int(detailed.score * 100)}%\n"
-                f"ID：{detailed.id}"
+                f"来源：{detailed.source_id}   匹配度：{int(detailed.score * 100)}%\nID：{detailed.id}"
             )
             if cov_bytes:
                 pix = QPixmap()
@@ -576,7 +577,9 @@ class ScrapeDialog(QDialog):
             self._lyr_traces = list(traces)
             self._lyr_notes = []
             errs = [t for t in traces if not t.ok]
-            self.lyr_status.setText(f"找到 {len(cands)} 条候选" + (f"（{len(errs)} 个源出错）" if errs else ""))
+            self.lyr_status.setText(
+                f"找到 {len(cands)} 条候选" + (f"（{len(errs)} 个源出错）" if errs else "")
+            )
             self._refresh_lyr_log()
             if errs and len(errs) == len(traces):
                 self.lyr_log_view.setVisible(True)

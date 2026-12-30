@@ -133,7 +133,11 @@ for line in sys.stdin:
 
 def test_zero_qt_help_schema_and_error_contract(tmp_path: Path, capsys: Any) -> None:
     proc = subprocess.run(
-        [sys.executable, "-c", "import sys, music_vault.cli; assert 'PySide6' not in sys.modules; print('OK')"],
+        [
+            sys.executable,
+            "-c",
+            "import sys, music_vault.cli; assert 'PySide6' not in sys.modules; print('OK')",
+        ],
         check=True,
         capture_output=True,
         text=True,
@@ -202,7 +206,20 @@ def test_cli_full_offline_library_and_export_loop(tmp_path: Path, capsys: Any) -
     code, dry, _ = _run_cli(
         capsys,
         g,
-        ["track", "edit", tid, "--album", "", "--artist", "A1", "--artist", "A2", "--track-number", "3", "--dry-run"],
+        [
+            "track",
+            "edit",
+            tid,
+            "--album",
+            "",
+            "--artist",
+            "A1",
+            "--artist",
+            "A2",
+            "--track-number",
+            "3",
+            "--dry-run",
+        ],
     )
     assert code == 0 and dry["dry_run"] is True
     assert "artists" in dry["changed_fields"] and dry["diff"]["artists"]["after"] == ["A1", "A2"]
@@ -260,7 +277,9 @@ def test_cli_full_offline_library_and_export_loop(tmp_path: Path, capsys: Any) -
 
     bad_lyr = tmp_path / "bad_lyr.json"
     bad_lyr.write_text(
-        json.dumps({"lines": [{"start_ms": 0, "text": "wrong", "ruby": "{漢字|かんじ}"}]}, ensure_ascii=False),
+        json.dumps(
+            {"lines": [{"start_ms": 0, "text": "wrong", "ruby": "{漢字|かんじ}"}]}, ensure_ascii=False
+        ),
         encoding="utf-8",
     )
     code, _, err = _run_cli(capsys, g, ["track", "lyrics", "set", tid, str(bad_lyr)])
@@ -289,7 +308,9 @@ def test_cli_full_offline_library_and_export_loop(tmp_path: Path, capsys: Any) -
     # Export profiles CRUD
     prof_file = tmp_path / "prof.json"
     prof_file.write_text(
-        json.dumps({"id": "custom-test", "name": "Custom Test", "format": "mp3-v0", "loudness": "replaygain"}),
+        json.dumps(
+            {"id": "custom-test", "name": "Custom Test", "format": "mp3-v0", "loudness": "replaygain"}
+        ),
         encoding="utf-8",
     )
     code, profs, _ = _run_cli(capsys, g, ["export", "profiles", "--save-json", str(prof_file)])
@@ -298,7 +319,9 @@ def test_cli_full_offline_library_and_export_loop(tmp_path: Path, capsys: Any) -
     assert code == 0 and all(p["id"] != "custom-test" for p in profs["profiles"])
 
     # Export dry-run + real run + idempotent skip
-    code, plan, _ = _run_cli(capsys, g, ["export", "run", "--profile", "portable-mp3", "--folder", fid, "--dry-run"])
+    code, plan, _ = _run_cli(
+        capsys, g, ["export", "run", "--profile", "portable-mp3", "--folder", fid, "--dry-run"]
+    )
     assert code == 0 and plan["dry_run"] is True and plan["count"] == 2
     assert all(a["output"].endswith(".mp3") for a in plan["actions"])
 
@@ -348,7 +371,9 @@ def test_cli_sources_and_scrape_loop_with_mock(tmp_path: Path, capsys: Any) -> N
         # Add mock source + secret masking check
         code, added, _ = _run_cli(capsys, g, ["source", "add", str(mock_dir), "--link"])
         assert code == 0 and added["id"] == "mock.test"
-        code, cfg, _ = _run_cli(capsys, g, ["source", "config", "mock.test", "--set", "api_key=SUPER_SECRET_123"])
+        code, cfg, _ = _run_cli(
+            capsys, g, ["source", "config", "mock.test", "--set", "api_key=SUPER_SECRET_123"]
+        )
         assert code == 0
         assert "SUPER_SECRET_123" not in json.dumps(cfg)
         api_setting = next(s for s in cfg["settings"] if s["key"] == "api_key")
@@ -357,7 +382,9 @@ def test_cli_sources_and_scrape_loop_with_mock(tmp_path: Path, capsys: Any) -> N
         code, slist, _ = _run_cli(capsys, g, ["source", "list"])
         assert "SUPER_SECRET_123" not in json.dumps(slist)
 
-        code, ttrace, _ = _run_cli(capsys, g, ["source", "test", "mock.test", "--metadata", "--title", "Mock Song"])
+        code, ttrace, _ = _run_cli(
+            capsys, g, ["source", "test", "mock.test", "--metadata", "--title", "Mock Song"]
+        )
         assert code == 0 and ttrace["ok"] is True
 
         # Scrape metadata preview (compact trace must NOT duplicate raw `result`)
@@ -382,14 +409,20 @@ def test_cli_sources_and_scrape_loop_with_mock(tmp_path: Path, capsys: Any) -> N
         assert code == 0 and lyr1["line_count"] == 1
         code, _, err = _run_cli(capsys, g, ["scrape", "lyrics", tid, "--apply", "--pick", "1"])
         assert code == 2 and err["error"]["code"] == "VALIDATION_ERROR"
-        code, lyr2, _ = _run_cli(capsys, g, ["scrape", "lyrics", tid, "--apply", "--pick", "1", "--merge-translations"])
+        code, lyr2, _ = _run_cli(
+            capsys, g, ["scrape", "lyrics", tid, "--apply", "--pick", "1", "--merge-translations"]
+        )
         assert code == 0 and lyr2["lyrics"]["lines"][0]["translations"]["zh"] == "你好"
 
         # Batch scrape orthogonal filter (--folder + --view)
         code, bprev, _ = _run_cli(capsys, g, ["scrape", "batch", "--folder", fid, "--view", "all"])
         assert code == 0 and bprev["applied"] is False and bprev["track_count"] == 1
         assert "traces" not in bprev
-        code, bapp, _ = _run_cli(capsys, g, ["scrape", "batch", "--folder", fid, "--view", "all", "--apply", "--min-confidence", "0.1"])
+        code, bapp, _ = _run_cli(
+            capsys,
+            g,
+            ["scrape", "batch", "--folder", fid, "--view", "all", "--apply", "--min-confidence", "0.1"],
+        )
         assert code == 0 and bapp["applied"] is True and "apply_summary" in bapp
 
         # Enable/disable/remove
@@ -422,7 +455,15 @@ def test_cli_ai_ergonomics_features(tmp_path: Path, capsys: Any) -> None:
     code, st_after, _ = _run_cli(
         capsys,
         [],
-        ["status", "--workspace", str(ws_dir), "--cache-db", str(cache_db), "--sources-dir", str(sources_dir)],
+        [
+            "status",
+            "--workspace",
+            str(ws_dir),
+            "--cache-db",
+            str(cache_db),
+            "--sources-dir",
+            str(sources_dir),
+        ],
     )
     assert code == 0 and st_after["counts"]["all"] == 0
 
@@ -544,7 +585,17 @@ for line in sys.stdin:
     code, stest, _ = _run_cli(
         capsys,
         g,
-        ["source", "test", "mock.counting", "--lyrics", "--title", "Alpha Song", "--duration-ms", "1234", "--compact"],
+        [
+            "source",
+            "test",
+            "mock.counting",
+            "--lyrics",
+            "--title",
+            "Alpha Song",
+            "--duration-ms",
+            "1234",
+            "--compact",
+        ],
     )
     assert code == 0 and stest["ok"] is True
     assert "extra" not in stest["result"][0]
@@ -556,7 +607,9 @@ for line in sys.stdin:
     assert "extra" not in mprev["candidates"][0]
     assert all(d["is_different"] for d in mprev["candidates"][0]["diff"])
 
-    code, mverb, _ = _run_cli(capsys, g, ["scrape", "metadata", t_alpha["track_id"], "--limit", "5", "--verbose"])
+    code, mverb, _ = _run_cli(
+        capsys, g, ["scrape", "metadata", t_alpha["track_id"], "--limit", "5", "--verbose"]
+    )
     assert code == 0 and "extra" in mverb["candidates"][0]
     assert any(not d["is_different"] for d in mverb["candidates"][0]["diff"])
 
@@ -572,7 +625,19 @@ for line in sys.stdin:
     code, mapp, _ = _run_cli(
         capsys,
         g,
-        ["scrape", "metadata", t_alpha["track_id"], "--apply", "--search-id", mprev["search_id"], "--pick", "1", "--fields", "album", "--overwrite"],
+        [
+            "scrape",
+            "metadata",
+            t_alpha["track_id"],
+            "--apply",
+            "--search-id",
+            mprev["search_id"],
+            "--pick",
+            "1",
+            "--fields",
+            "album",
+            "--overwrite",
+        ],
     )
     assert code == 0 and mapp["applied"] is True and mapp["search_id"] == mprev["search_id"]
     assert mapp["meta"]["album"] == "Scraped Album"
@@ -582,7 +647,16 @@ for line in sys.stdin:
     code, lapp, _ = _run_cli(
         capsys,
         g,
-        ["scrape", "lyrics", t_alpha["track_id"], "--apply", "--search-id", lprev["search_id"], "--pick", "1"],
+        [
+            "scrape",
+            "lyrics",
+            t_alpha["track_id"],
+            "--apply",
+            "--search-id",
+            lprev["search_id"],
+            "--pick",
+            "1",
+        ],
     )
     assert code == 0 and lapp["applied"] is True and lapp["line_count"] == 4
     after_lyr_lines = log_file.read_text(encoding="utf-8").splitlines()

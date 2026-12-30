@@ -102,9 +102,13 @@ def _load_scrape_cache_entry(
         ):
             raw_cands = entry.get("candidates")
             if not isinstance(raw_cands, list):
-                raise CliError("NOT_FOUND", f"Cached candidates missing for search_id: {search_id}", exit_code=3)
+                raise CliError(
+                    "NOT_FOUND", f"Cached candidates missing for search_id: {search_id}", exit_code=3
+                )
             return [model_cls.model_validate(item) for item in raw_cands]
-    raise CliError("NOT_FOUND", f"Scrape search_id not found for {kind} on {track_id}: {search_id}", exit_code=3)
+    raise CliError(
+        "NOT_FOUND", f"Scrape search_id not found for {kind} on {track_id}: {search_id}", exit_code=3
+    )
 
 
 def _extract_lyrics_preview(extra: dict[str, Any], max_lines: int = 3, max_chars: int = 240) -> str:
@@ -146,7 +150,9 @@ def _cmd_scrape_metadata(args: argparse.Namespace) -> dict[str, Any]:
     if args.apply and args.search_id:
         cands = _load_scrape_cache_entry(ws, args.search_id, "metadata", meta.track_id)
         if args.pick < 1 or args.pick > len(cands):
-            raise CliError("NOT_FOUND", f"Candidate index {args.pick} out of range (found {len(cands)}).", exit_code=3)
+            raise CliError(
+                "NOT_FOUND", f"Candidate index {args.pick} out of range (found {len(cands)}).", exit_code=3
+            )
         with SourceRunner(proxy_url=proxy) as runner:
             chosen, detail_trace = fetch_metadata_detail(registry, runner, cands[args.pick - 1])
             if detail_trace is not None:
@@ -184,7 +190,11 @@ def _cmd_scrape_metadata(args: argparse.Namespace) -> dict[str, Any]:
                 }
 
             if args.pick < 1 or args.pick > len(cands):
-                raise CliError("NOT_FOUND", f"Candidate index {args.pick} out of range (found {len(cands)}).", exit_code=3)
+                raise CliError(
+                    "NOT_FOUND",
+                    f"Candidate index {args.pick} out of range (found {len(cands)}).",
+                    exit_code=3,
+                )
             chosen, detail_trace = fetch_metadata_detail(registry, runner, cands[args.pick - 1])
             if detail_trace is not None:
                 traces.append(detail_trace)
@@ -218,7 +228,11 @@ def _cmd_scrape_lyrics(args: argparse.Namespace) -> dict[str, Any]:
     if args.apply and args.search_id:
         cands = _load_scrape_cache_entry(ws, args.search_id, "lyrics", meta.track_id)
         if args.pick < 1 or args.pick > len(cands):
-            raise CliError("NOT_FOUND", f"Lyrics candidate index {args.pick} out of range (found {len(cands)}).", exit_code=3)
+            raise CliError(
+                "NOT_FOUND",
+                f"Lyrics candidate index {args.pick} out of range (found {len(cands)}).",
+                exit_code=3,
+            )
         with SourceRunner(proxy_url=proxy) as runner:
             incoming, ltrace = fetch_lyrics_document(registry, runner, cands[args.pick - 1])
             traces.append(ltrace)
@@ -254,7 +268,11 @@ def _cmd_scrape_lyrics(args: argparse.Namespace) -> dict[str, Any]:
                 }
 
             if args.pick < 1 or args.pick > len(cands):
-                raise CliError("NOT_FOUND", f"Lyrics candidate index {args.pick} out of range (found {len(cands)}).", exit_code=3)
+                raise CliError(
+                    "NOT_FOUND",
+                    f"Lyrics candidate index {args.pick} out of range (found {len(cands)}).",
+                    exit_code=3,
+                )
             incoming, ltrace = fetch_lyrics_document(registry, runner, cands[args.pick - 1])
             traces.append(ltrace)
 
@@ -347,7 +365,9 @@ def _cmd_scrape_batch(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def register(sub: Any) -> None:
-    p_scr = sub.add_parser("scrape", help="Online scraping (read-only preview by default; pass --apply to write).")
+    p_scr = sub.add_parser(
+        "scrape", help="Online scraping (read-only preview by default; pass --apply to write)."
+    )
     sub_scr = p_scr.add_subparsers(dest="subcommand", required=True)
     p = sub_scr.add_parser("metadata", help="Search/apply metadata and cover for one track.")
     p.add_argument("track_id")
@@ -358,8 +378,12 @@ def register(sub: Any) -> None:
     p.add_argument("--limit", type=int, default=10)
     p.add_argument("--apply", action="store_true")
     p.add_argument("--pick", type=int, default=1, help="1-based candidate index.")
-    p.add_argument("--search-id", dest="search_id", help="Apply a candidate from a previous preview search_id.")
-    p.add_argument("--verbose", action="store_true", help="Include raw extra payloads and unchanged diff fields.")
+    p.add_argument(
+        "--search-id", dest="search_id", help="Apply a candidate from a previous preview search_id."
+    )
+    p.add_argument(
+        "--verbose", action="store_true", help="Include raw extra payloads and unchanged diff fields."
+    )
     p.add_argument("--fields", help="Comma-separated fields to apply (e.g. album,cover).")
     p.add_argument("--overwrite", action="store_true")
     p.set_defaults(handler=_cmd_scrape_metadata)
@@ -373,7 +397,9 @@ def register(sub: Any) -> None:
     p.add_argument("--limit", type=int, default=10)
     p.add_argument("--apply", action="store_true")
     p.add_argument("--pick", type=int, default=1, help="1-based candidate index.")
-    p.add_argument("--search-id", dest="search_id", help="Apply a candidate from a previous preview search_id.")
+    p.add_argument(
+        "--search-id", dest="search_id", help="Apply a candidate from a previous preview search_id."
+    )
     p.add_argument("--verbose", action="store_true", help="Include raw extra payloads in preview output.")
     p.add_argument("--merge-translations", action="store_true")
     p.add_argument("--overwrite", action="store_true")

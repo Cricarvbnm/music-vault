@@ -11,7 +11,12 @@ from typing import TYPE_CHECKING, Any, Callable
 
 from ..domain.models import ExportProfile, ExportRecord, ExportState, TrackMeta
 from ..domain.utils import sanitize_filename, utc_now_iso
-from .ffmpeg_tools import measure_loudness_ebur128, process_audio_to_local, resolve_ffmpeg, resolve_output_format
+from .ffmpeg_tools import (
+    measure_loudness_ebur128,
+    process_audio_to_local,
+    resolve_ffmpeg,
+    resolve_output_format,
+)
 from .formats import get_handler_by_format
 from .loudness import REPLAYGAIN_STANDARD_LUFS, retarget_loudness_info
 from .lyrics import compile_lrc
@@ -78,7 +83,9 @@ def format_export_rel_path(meta: TrackMeta, source_name: str, profile: ExportPro
     out_fmt = resolve_output_format(meta.source.format, profile)
     artists_str = ", ".join(meta.artists) if meta.artists else "Unknown Artist"
     album_artist_str = (
-        meta.album_artists[0] if meta.album_artists else (meta.artists[0] if meta.artists else "Unknown Artist")
+        meta.album_artists[0]
+        if meta.album_artists
+        else (meta.artists[0] if meta.artists else "Unknown Artist")
     )
     album_str = meta.album.strip() or "Single"
     track_num_str = f"{meta.track_number:02d}" if meta.track_number is not None else ""
@@ -107,7 +114,9 @@ def render_export_path(
     profile: ExportProfile,
     workspace_root: Path,
 ) -> Path:
-    base_dir = Path(profile.output_dir) if profile.output_dir.strip() else (workspace_root / "exports" / profile.id)
+    base_dir = (
+        Path(profile.output_dir) if profile.output_dir.strip() else (workspace_root / "exports" / profile.id)
+    )
     rel = format_export_rel_path(meta, source_name, profile)
     return base_dir / Path(*rel.split("/"))
 
@@ -292,7 +301,9 @@ def export_tracks(
         if progress_cb:
             progress_cb(idx, total, tid)
         try:
-            res = export_track(workspace, tid, profile_id=profile_id, force=force, state=state, save_state=False)
+            res = export_track(
+                workspace, tid, profile_id=profile_id, force=force, state=state, save_state=False
+            )
             summary[res["status"]] += 1
             summary["items"].append(res)
         except Exception as exc:

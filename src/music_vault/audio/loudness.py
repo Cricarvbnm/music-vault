@@ -216,7 +216,9 @@ def describe_export_behavior(profile: ExportProfile) -> ExportBehaviorSummary:
     if profile.loudness == "bake":
         will_reencode: Literal["never", "conditional", "always"] = "always"
         bake_desc = "纯线性防爆音调整" if profile.bake_mode == "linear" else "两遍 loudnorm 动态压限"
-        fmt_desc = "原格式" if profile.format == "original" else ("MP3 V0" if profile.format == "mp3-v0" else "FLAC")
+        fmt_desc = (
+            "原格式" if profile.format == "original" else ("MP3 V0" if profile.format == "mp3-v0" else "FLAC")
+        )
         sr_desc = "跟随原采样率" if profile.sample_rate is None else f"{profile.sample_rate / 1000:g} kHz"
         summary = f"将按 {fmt_desc}（{sr_desc}）重编码并执行{bake_desc}至 {profile.target_lufs:.1f} LUFS（峰值上限 {profile.true_peak_db:.1f} dBTP），不写入 ReplayGain 标签。"
         return ExportBehaviorSummary(will_reencode=will_reencode, summary=summary, warnings=warnings)
@@ -230,12 +232,6 @@ def describe_export_behavior(profile: ExportProfile) -> ExportBehaviorSummary:
     will_reencode = "conditional"
     fmt_desc = "MP3 V0" if profile.format == "mp3-v0" else "FLAC"
     loud_desc = "并写入 ReplayGain 2.0 无损标签" if profile.loudness == "replaygain" else ""
-    sr_desc = (
-        "跟随原采样率"
-        if profile.sample_rate is None
-        else f"固定 {profile.sample_rate / 1000:g} kHz"
-    )
-    summary = (
-        f"源文件已是目标格式且采样率匹配时直接复制流（不重编码）；否则转码为 {fmt_desc}（{sr_desc}）{loud_desc}。"
-    )
+    sr_desc = "跟随原采样率" if profile.sample_rate is None else f"固定 {profile.sample_rate / 1000:g} kHz"
+    summary = f"源文件已是目标格式且采样率匹配时直接复制流（不重编码）；否则转码为 {fmt_desc}（{sr_desc}）{loud_desc}。"
     return ExportBehaviorSummary(will_reencode=will_reencode, summary=summary, warnings=warnings)

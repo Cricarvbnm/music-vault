@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,7 +10,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from music_vault.audio.lyrics import merge_lrc_translations
-from music_vault.domain.models import LyricLine, LyricsDocument, TrackMeta, TrackSourceRef
+from music_vault.domain.models import TrackMeta, TrackSourceRef
 from music_vault.sources.matcher import (
     apply_batch_proposals,
     apply_metadata_fields,
@@ -46,7 +45,13 @@ def _make_source_dir(root: Path, manifest: dict, code: str) -> Path:
     return root
 
 
-def _make_track(ws: Workspace, tid: str = "trk_001", title: str = "Unravel", artists: list[str] | None = None, album: str = "") -> TrackMeta:
+def _make_track(
+    ws: Workspace,
+    tid: str = "trk_001",
+    title: str = "Unravel",
+    artists: list[str] | None = None,
+    album: str = "",
+) -> TrackMeta:
     meta = TrackMeta(
         track_id=tid,
         title=title,
@@ -230,7 +235,9 @@ class _MockAPIHandler(BaseHTTPRequestHandler):
         qs = parse_qs(parsed.query)
         if parsed.path == "/ws-flaky/2/recording":
             type(self).flaky_hits += 1
-            body = json.dumps({"error": "Your requests are exceeding the allowable rate limit."}).encode("utf-8")
+            body = json.dumps({"error": "Your requests are exceeding the allowable rate limit."}).encode(
+                "utf-8"
+            )
             self._send(503, "application/json", body)
             return
         elif parsed.path == "/ws/2/recording":
@@ -244,7 +251,13 @@ class _MockAPIHandler(BaseHTTPRequestHandler):
                             "artist-credit": [{"name": "TK from Ling tosite sigure"}],
                             "first-release-date": "2014-07-23",
                             "releases": [
-                                {"id": "mb-rel-1", "title": "Fantastic Magic", "status": "Official", "date": "2014-08-27", "country": "JP"}
+                                {
+                                    "id": "mb-rel-1",
+                                    "title": "Fantastic Magic",
+                                    "status": "Official",
+                                    "date": "2014-08-27",
+                                    "country": "JP",
+                                }
                             ],
                         }
                     ]
@@ -333,7 +346,9 @@ def test_builtin_sources_end_to_end_and_safe_fill_empty_batch(tmp_path: Path):
     try:
         base = f"http://127.0.0.1:{port}"
         reg = SourceRegistry(sources_dir=tmp_path / "sources", secrets_path=tmp_path / "secrets.json")
-        reg.save_source_settings("builtin.musicbrainz", {"baseUrl": f"{base}/ws/2", "coverArtBaseUrl": f"{base}/caa"})
+        reg.save_source_settings(
+            "builtin.musicbrainz", {"baseUrl": f"{base}/ws/2", "coverArtBaseUrl": f"{base}/caa"}
+        )
         reg.save_source_settings("builtin.itunes", {"country": "JP", "baseUrl": f"{base}/itunes"})
         reg.save_source_settings("builtin.lrclib", {"baseUrl": base})
 
@@ -342,7 +357,9 @@ def test_builtin_sources_end_to_end_and_safe_fill_empty_batch(tmp_path: Path):
         meta = _make_track(ws, "trk_1", title="Unravel", artists=["TK"], album="My Custom Album")
 
         with SourceRunner() as runner:
-            q = SearchQuery(title="Unravel", artist="TK", artists=["TK"], duration_ms=238000, keyword="Unravel TK")
+            q = SearchQuery(
+                title="Unravel", artist="TK", artists=["TK"], duration_ms=238000, keyword="Unravel TK"
+            )
 
             # MusicBrainz + iTunes metadata
             mcands, mtraces = search_metadata_multi(reg, runner, q)
@@ -440,7 +457,10 @@ def test_format_traces_log_and_musicbrainz_503_fail_fast_with_body(tmp_path: Pat
         reg = SourceRegistry(sources_dir=tmp_path / "sources", secrets_path=tmp_path / "secrets.json")
         reg.save_source_settings(
             "builtin.musicbrainz",
-            {"baseUrl": f"http://127.0.0.1:{port}/ws-flaky/2", "coverArtBaseUrl": f"http://127.0.0.1:{port}/caa"},
+            {
+                "baseUrl": f"http://127.0.0.1:{port}/ws-flaky/2",
+                "coverArtBaseUrl": f"http://127.0.0.1:{port}/caa",
+            },
         )
         with SourceRunner() as runner:
             mb = reg.get_source("builtin.musicbrainz")
@@ -472,7 +492,9 @@ def test_ipv6_cidr_no_proxy_works_without_env_tampering(tmp_path: Path, monkeypa
     thread.start()
     try:
         reg = SourceRegistry(sources_dir=tmp_path / "sources", secrets_path=tmp_path / "secrets.json")
-        reg.save_source_settings("builtin.itunes", {"country": "JP", "baseUrl": f"http://127.0.0.1:{port}/itunes"})
+        reg.save_source_settings(
+            "builtin.itunes", {"country": "JP", "baseUrl": f"http://127.0.0.1:{port}/itunes"}
+        )
         with SourceRunner() as runner:
             assert runner._build_env()["NO_PROXY"] == no_proxy_val
             it = reg.get_source("builtin.itunes")
@@ -607,8 +629,18 @@ class _MBQueryCaptureHandler(BaseHTTPRequestHandler):
                         "length": 256000,
                         "artist-credit": [{"name": "サカナクション"}],
                         "releases": [
-                            {"id": "rel-other", "title": "Best Album", "status": "Official", "date": "2018-01-01"},
-                            {"id": "rel-match", "title": "sakanaction", "status": "Official", "date": "2013-03-13"},
+                            {
+                                "id": "rel-other",
+                                "title": "Best Album",
+                                "status": "Official",
+                                "date": "2018-01-01",
+                            },
+                            {
+                                "id": "rel-match",
+                                "title": "sakanaction",
+                                "status": "Official",
+                                "date": "2013-03-13",
+                            },
                         ],
                     }
                 ]

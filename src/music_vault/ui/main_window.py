@@ -248,9 +248,7 @@ class MainWindow(QMainWindow):
         self.inspector.scrape_metadata_requested.connect(
             lambda tid: self._on_open_scrape_dialog(tid, "metadata")
         )
-        self.inspector.scrape_lyrics_requested.connect(
-            lambda tid: self._on_open_scrape_dialog(tid, "lyrics")
-        )
+        self.inspector.scrape_lyrics_requested.connect(lambda tid: self._on_open_scrape_dialog(tid, "lyrics"))
         self.inspector.batch_scrape_requested.connect(self._open_batch_scrape_for_ids)
         self.inspector.batch_export_requested.connect(self._open_export_for_ids)
         self.inspector.batch_remove_requested.connect(self._on_remove_tracks)
@@ -350,7 +348,13 @@ class MainWindow(QMainWindow):
             ("all", "全部曲目", "library", counts["all"], False),
             ("missing_cover", "缺少封面", "image_off", counts["missing_cover"], False),
             ("missing_lyrics", "缺少歌词", "file_text_off", counts["missing_lyrics"], False),
-            ("missing_source", "原件缺失", "alert_triangle", counts["missing_source"], counts["missing_source"] > 0),
+            (
+                "missing_source",
+                "原件缺失",
+                "alert_triangle",
+                counts["missing_source"],
+                counts["missing_source"] > 0,
+            ),
         ]
         sel_v = 0
         row_h = 36
@@ -515,7 +519,10 @@ class MainWindow(QMainWindow):
         if len(ids) > 1:
             self.batch_scrape_btn.setText(f" 批量刮削 ({len(ids)})")
             self.export_btn.setText(f" 导出选中 ({len(ids)})")
-            if self.inspector.current_track_id() is not None and not self.inspector.confirm_discard_if_dirty():
+            if (
+                self.inspector.current_track_id() is not None
+                and not self.inspector.confirm_discard_if_dirty()
+            ):
                 self.track_list.select_track_id(self.inspector.current_track_id())
                 return
             self.inspector.show_multi_selection(self.workspace, ids)

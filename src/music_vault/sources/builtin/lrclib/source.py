@@ -19,7 +19,9 @@ def _make_session(context: dict[str, Any]) -> requests.Session:
     return session
 
 
-def _search_lyrics(payload: dict[str, Any], settings: dict[str, Any], context: dict[str, Any]) -> list[dict[str, Any]]:
+def _search_lyrics(
+    payload: dict[str, Any], settings: dict[str, Any], context: dict[str, Any]
+) -> list[dict[str, Any]]:
     base = (settings.get("baseUrl") or "https://lrclib.net").rstrip("/")
     title = (payload.get("title") or "").strip()
     artist = (payload.get("artist") or "").strip()
@@ -41,7 +43,7 @@ def _search_lyrics(payload: dict[str, Any], settings: dict[str, Any], context: d
     with _make_session(context) as session:
         resp = session.get(f"{base}/api/search", params=params, timeout=15.0)
         if resp.status_code == 404:
-            print(f"[lrclib] GET /api/search -> 404 (0 items)", file=sys.stderr, flush=True)
+            print("[lrclib] GET /api/search -> 404 (0 items)", file=sys.stderr, flush=True)
             return []
         resp.raise_for_status()
         items = resp.json() or []
@@ -99,7 +101,11 @@ def handle_request(req: dict[str, Any]) -> dict[str, Any]:
         elif action == "getLyrics":
             result = _get_lyrics(payload)
         else:
-            return {"id": req_id, "ok": False, "error": {"code": "UNSUPPORTED_ACTION", "message": f"Unsupported action: {action}"}}
+            return {
+                "id": req_id,
+                "ok": False,
+                "error": {"code": "UNSUPPORTED_ACTION", "message": f"Unsupported action: {action}"},
+            }
         return {"id": req_id, "ok": True, "result": result}
     except requests.HTTPError as exc:
         code = f"HTTP_{exc.response.status_code}" if exc.response is not None else "HTTP_ERROR"
@@ -120,7 +126,10 @@ def main() -> None:
         try:
             req = json.loads(raw)
         except Exception as exc:
-            print(json.dumps({"id": "", "ok": False, "error": {"code": "BAD_JSON", "message": str(exc)}}), flush=True)
+            print(
+                json.dumps({"id": "", "ok": False, "error": {"code": "BAD_JSON", "message": str(exc)}}),
+                flush=True,
+            )
             continue
         resp = handle_request(req)
         print(json.dumps(resp, ensure_ascii=False), flush=True)

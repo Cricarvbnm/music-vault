@@ -83,7 +83,11 @@ def _cmd_config_show(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def _cmd_config_set(args: argparse.Namespace) -> dict[str, Any]:
-    if args.workspace and (args.workspace_dir is not None or args.proxy is not None) and not args.allow_global:
+    if (
+        args.workspace
+        and (args.workspace_dir is not None or args.proxy is not None)
+        and not args.allow_global
+    ):
         raise CliError(
             "VALIDATION_ERROR",
             "Refusing to modify global app settings (--workspace-dir / --proxy) while --workspace override is active; pass --global to confirm.",

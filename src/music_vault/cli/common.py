@@ -6,7 +6,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Never
 
 from ..domain.models import TrackMeta
 from ..sources.models import SourceExecutionTrace
@@ -48,7 +48,7 @@ class CliError(Exception):
 
 
 class JsonArgumentParser(argparse.ArgumentParser):
-    def error(self, message: str) -> None:  # type: ignore[override]
+    def error(self, message: str) -> Never:
         raise CliError("USAGE_ERROR", message, exit_code=2)
 
 
@@ -81,7 +81,9 @@ def read_json_arg(spec: str) -> Any:
         try:
             raw = path.read_text(encoding="utf-8")
         except OSError as exc:
-            raise CliError("VALIDATION_ERROR", f"Failed to read JSON file {spec}: {exc}", exit_code=2) from exc
+            raise CliError(
+                "VALIDATION_ERROR", f"Failed to read JSON file {spec}: {exc}", exit_code=2
+            ) from exc
     try:
         return json.loads(raw)
     except json.JSONDecodeError as exc:

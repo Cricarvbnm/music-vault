@@ -25,7 +25,9 @@ from ..icons import localize_button_box, make_icon
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, workspace: Workspace, app_settings: AppSettings, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, workspace: Workspace, app_settings: AppSettings, parent: QWidget | None = None
+    ) -> None:
         super().__init__(parent)
         self.workspace = workspace
         self.app_settings = app_settings
@@ -105,7 +107,9 @@ class SettingsDialog(QDialog):
         form2.addRow("自定义 FFmpeg", ff_row)
 
         self.proxy_edit = QLineEdit(self.app_settings.proxy_url or "")
-        self.proxy_edit.setPlaceholderText("留空遵循系统代理，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:7890")
+        self.proxy_edit.setPlaceholderText(
+            "留空遵循系统代理，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:7890"
+        )
         form2.addRow("网络代理", self.proxy_edit)
         tcl.addLayout(form2)
         layout.addWidget(tool_card)

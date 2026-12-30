@@ -115,9 +115,7 @@ class SourceRunner:
         src_dir = str(installed.source_dir)
         expanded: list[str] = []
         for part in installed.manifest.command:
-            expanded.append(
-                part.replace("{python}", sys.executable).replace("{source_dir}", src_dir)
-            )
+            expanded.append(part.replace("{python}", sys.executable).replace("{source_dir}", src_dir))
         return expanded
 
     def _build_env(self) -> dict[str, str]:
@@ -221,7 +219,7 @@ class SourceRunner:
                 return None, "timeout"
             done.wait(timeout=0.05)
 
-        line = box["line"]
+        line = box.get("line")
         if not line:
             return None, "eof"
         return line, "ok"

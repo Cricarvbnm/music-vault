@@ -58,7 +58,9 @@ def _parse_csv_arg(raw_items: list[str] | str | None, allowed: frozenset[str], f
         raise CliError("VALIDATION_ERROR", f"{flag_name} cannot be empty.", exit_code=2)
     unknown = sorted(set(values) - allowed)
     if unknown:
-        raise CliError("VALIDATION_ERROR", f"Unknown values in {flag_name}: {', '.join(unknown)}", exit_code=2)
+        raise CliError(
+            "VALIDATION_ERROR", f"Unknown values in {flag_name}: {', '.join(unknown)}", exit_code=2
+        )
     return list(dict.fromkeys(values))
 
 
@@ -157,7 +159,16 @@ def _cmd_track_edit(args: argparse.Namespace) -> dict[str, Any]:
         for key, val in patch.items():
             data[key] = val
 
-    for field_name in ("title", "album", "year", "comment", "track_number", "track_total", "disc_number", "disc_total"):
+    for field_name in (
+        "title",
+        "album",
+        "year",
+        "comment",
+        "track_number",
+        "track_total",
+        "disc_number",
+        "disc_total",
+    ):
         val = getattr(args, field_name)
         if val is not None:
             data[field_name] = val
@@ -216,7 +227,12 @@ def _cmd_track_cover(args: argparse.Namespace) -> dict[str, Any]:
             cover_hash = ws.store_cover(raw)
             meta.cover_hash = cover_hash
             ws.save_track_meta(meta)
-        return {"track_id": meta.track_id, "dry_run": bool(args.dry_run), "action": "set", "cover_hash": cover_hash}
+        return {
+            "track_id": meta.track_id,
+            "dry_run": bool(args.dry_run),
+            "action": "set",
+            "cover_hash": cover_hash,
+        }
 
     if args.export_path:
         if not meta.cover_hash:
@@ -254,7 +270,12 @@ def _cmd_track_lyrics_set(args: argparse.Namespace) -> dict[str, Any]:
     doc = LyricsDocument.model_validate(read_json_arg(args.json_file))
     if not args.dry_run:
         ws.save_lyrics(args.track_id, doc)
-    return {"track_id": args.track_id, "dry_run": bool(args.dry_run), "line_count": len(doc.lines), "lyrics": doc.model_dump()}
+    return {
+        "track_id": args.track_id,
+        "dry_run": bool(args.dry_run),
+        "line_count": len(doc.lines),
+        "lyrics": doc.model_dump(),
+    }
 
 
 def _cmd_track_lyrics_import(args: argparse.Namespace) -> dict[str, Any]:
@@ -268,7 +289,9 @@ def _cmd_track_lyrics_import(args: argparse.Namespace) -> dict[str, Any]:
     for lang, t_path_str in parse_kv_pairs(args.translation).items():
         t_path = Path(t_path_str)
         if not t_path.is_file():
-            raise CliError("VALIDATION_ERROR", f"Translation file not found for {lang}: {t_path_str}", exit_code=2)
+            raise CliError(
+                "VALIDATION_ERROR", f"Translation file not found for {lang}: {t_path_str}", exit_code=2
+            )
         trans_map[lang] = read_text_with_fallback(t_path)
 
     origin = args.origin if args.origin is not None else f"lrc:{lrc_path.name}"
@@ -279,14 +302,21 @@ def _cmd_track_lyrics_import(args: argparse.Namespace) -> dict[str, Any]:
         doc.lang = args.lang or ""
     if not args.dry_run:
         ws.save_lyrics(args.track_id, doc)
-    return {"track_id": args.track_id, "dry_run": bool(args.dry_run), "line_count": len(doc.lines), "lyrics": doc.model_dump()}
+    return {
+        "track_id": args.track_id,
+        "dry_run": bool(args.dry_run),
+        "line_count": len(doc.lines),
+        "lyrics": doc.model_dump(),
+    }
 
 
 def _cmd_track_lyrics_export(args: argparse.Namespace) -> dict[str, Any]:
     ws = open_workspace(args, sync=False)
     load_track_or_404(ws, args.track_id)
     doc = ws.load_lyrics(args.track_id)
-    lrc = compile_lrc(doc, template=args.template, trans_lang=args.trans_lang or "", include_ruby=bool(args.ruby))
+    lrc = compile_lrc(
+        doc, template=args.template, trans_lang=args.trans_lang or "", include_ruby=bool(args.ruby)
+    )
     return {"track_id": args.track_id, "lrc": lrc}
 
 
@@ -328,7 +358,11 @@ def _cmd_track_loudness(args: argparse.Namespace) -> dict[str, Any]:
     meta = load_track_or_404(ws, args.track_id)
     cached = False
     base_loudness = meta.loudness
-    if base_loudness is not None and base_loudness.reference_lufs == REPLAYGAIN_STANDARD_LUFS and not args.recompute:
+    if (
+        base_loudness is not None
+        and base_loudness.reference_lufs == REPLAYGAIN_STANDARD_LUFS
+        and not args.recompute
+    ):
         cached = True
     else:
         src_path = ws.resolve_source_file(meta)
@@ -367,7 +401,12 @@ def register(sub: Any) -> None:
     p.add_argument("--folder")
     p.add_argument("--query")
     p.add_argument("--format", choices=("mp3", "flac"))
-    p.add_argument("--missing-field", action="append", dest="missing_field", help="Filter missing fields (comma-separated or repeatable).")
+    p.add_argument(
+        "--missing-field",
+        action="append",
+        dest="missing_field",
+        help="Filter missing fields (comma-separated or repeatable).",
+    )
     p.add_argument("--sort", choices=_SORT_CHOICES, default="title")
     p.add_argument("--desc", action="store_true")
     p.add_argument("--fields", help="Comma-separated track fields to project.")
@@ -375,10 +414,19 @@ def register(sub: Any) -> None:
     p.add_argument("--offset", type=int, default=0)
     p.set_defaults(handler=_cmd_track_list)
 
-    p = sub_trk.add_parser("delete", help="Delete track metadata record(s) from workspace ONLY (never touches source files).")
+    p = sub_trk.add_parser(
+        "delete", help="Delete track metadata record(s) from workspace ONLY (never touches source files)."
+    )
     p.add_argument("track_ids", nargs="*")
-    p.add_argument("--orphaned", action="store_true", help="Delete tracks whose source_id is not in configured folders.")
-    p.add_argument("--missing-source", action="store_true", dest="missing_source", help="Delete tracks marked missing_source.")
+    p.add_argument(
+        "--orphaned", action="store_true", help="Delete tracks whose source_id is not in configured folders."
+    )
+    p.add_argument(
+        "--missing-source",
+        action="store_true",
+        dest="missing_source",
+        help="Delete tracks marked missing_source.",
+    )
     p.add_argument("--dry-run", action="store_true")
     p.set_defaults(handler=_cmd_track_delete)
 
@@ -410,7 +458,9 @@ def register(sub: Any) -> None:
     p.add_argument("--year")
     p.add_argument("--genre", action="append")
     p.add_argument("--comment")
-    p.add_argument("--external-id", action="append", dest="external_id", help="KEY=VALUE (empty value deletes key).")
+    p.add_argument(
+        "--external-id", action="append", dest="external_id", help="KEY=VALUE (empty value deletes key)."
+    )
     p.add_argument("--patch-json", dest="patch_json", help="JSON patch file path or '-' for stdin.")
     p.add_argument("--dry-run", action="store_true")
     p.set_defaults(handler=_cmd_track_edit)
@@ -444,7 +494,11 @@ def register(sub: Any) -> None:
     p.set_defaults(handler=_cmd_track_lyrics_import)
     p = sub_lyr.add_parser("export", help="Compile structured lyrics to LRC string.")
     p.add_argument("track_id")
-    p.add_argument("--template", choices=("bilingual_same_ts", "original_only", "bilingual_inline"), default="bilingual_same_ts")
+    p.add_argument(
+        "--template",
+        choices=("bilingual_same_ts", "original_only", "bilingual_inline"),
+        default="bilingual_same_ts",
+    )
     p.add_argument("--trans-lang", dest="trans_lang")
     p.add_argument("--ruby", action="store_true")
     p.set_defaults(handler=_cmd_track_lyrics_export)

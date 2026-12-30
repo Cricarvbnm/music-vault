@@ -54,7 +54,9 @@ def register(sub: Any) -> None:
     p_exp = sub.add_parser("export", help="Manage export profiles and run incremental exports.")
     sub_exp = p_exp.add_subparsers(dest="subcommand", required=True)
     p = sub_exp.add_parser("profiles", help="List, upsert, or delete export profiles.")
-    p.add_argument("--save-json", dest="save_json", help="ExportProfile JSON file or '-' (run `schema export-profile`).")
+    p.add_argument(
+        "--save-json", dest="save_json", help="ExportProfile JSON file or '-' (run `schema export-profile`)."
+    )
     p.add_argument("--delete")
     p.set_defaults(handler=_cmd_export_profiles)
     p = sub_exp.add_parser("run", help="Export tracks incrementally using an export profile.")

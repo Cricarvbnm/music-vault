@@ -127,9 +127,7 @@ def _dedupe_source_rel_paths(
 
         _, canonical_has_lyr, canonical = scored[0]
         for _, _dup_has_lyr, dup in scored[1:]:
-            canonical_has_lyr = _merge_missing_into_canonical(
-                workspace, canonical, canonical_has_lyr, dup
-            )
+            canonical_has_lyr = _merge_missing_into_canonical(workspace, canonical, canonical_has_lyr, dup)
             workspace.delete_track_record(dup.track_id)
             removed_ids.add(dup.track_id)
         by_rel[rel_path] = canonical

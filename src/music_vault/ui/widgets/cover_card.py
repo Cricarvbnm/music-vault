@@ -135,9 +135,7 @@ class CoverCard(QWidget):
         self._apply_preview_style(dragging=False, filled=True)
 
     def _on_pick(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self, "选择封面图片", "", "Images (*.jpg *.jpeg *.png *.webp)"
-        )
+        path, _ = QFileDialog.getOpenFileName(self, "选择封面图片", "", "Images (*.jpg *.jpeg *.png *.webp)")
         if path:
             self.cover_changed.emit(Path(path).read_bytes())
 

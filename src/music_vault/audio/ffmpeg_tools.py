@@ -190,7 +190,9 @@ def _transcode_2pass_loudnorm(
             if plan.skipped_noop:
                 _transcode_plain(src_local, dst_local, out_fmt, target_sample_rate, ffmpeg_exe)
             else:
-                _transcode_linear_gain(src_local, dst_local, out_fmt, plan.applied_gain_db, target_sample_rate, ffmpeg_exe)
+                _transcode_linear_gain(
+                    src_local, dst_local, out_fmt, plan.applied_gain_db, target_sample_rate, ffmpeg_exe
+                )
             return plan
         _transcode_plain(src_local, dst_local, out_fmt, target_sample_rate, ffmpeg_exe)
         return None
@@ -248,7 +250,9 @@ def process_audio_to_local(
     allow_resample = profile.format != "original" or profile.loudness == "bake"
     needs_format_transcode = out_fmt != src_fmt
     effective_sr = (
-        resolve_effective_sample_rate(src_sample_rate, out_fmt, profile.sample_rate) if allow_resample else None
+        resolve_effective_sample_rate(src_sample_rate, out_fmt, profile.sample_rate)
+        if allow_resample
+        else None
     )
     needs_resample = (
         allow_resample
@@ -256,7 +260,10 @@ def process_audio_to_local(
         and (src_sample_rate is None or effective_sr != src_sample_rate)
     )
     needs_mp3_sr_clamp = (
-        out_fmt == "mp3" and src_sample_rate is not None and effective_sr is not None and effective_sr != src_sample_rate
+        out_fmt == "mp3"
+        and src_sample_rate is not None
+        and effective_sr is not None
+        and effective_sr != src_sample_rate
     )
     codec_sr = effective_sr if (needs_resample or needs_mp3_sr_clamp) else None
 
@@ -273,7 +280,9 @@ def process_audio_to_local(
             if cached_source_loudness is not None:
                 source_loudness = retarget_loudness_info(cached_source_loudness, REPLAYGAIN_STANDARD_LUFS)
             else:
-                source_loudness = measure_loudness_ebur128(tmp_src, ffmpeg_exe, target_lufs=REPLAYGAIN_STANDARD_LUFS)
+                source_loudness = measure_loudness_ebur128(
+                    tmp_src, ffmpeg_exe, target_lufs=REPLAYGAIN_STANDARD_LUFS
+                )
 
         if profile.loudness == "bake":
             if profile.bake_mode == "linear":
@@ -290,7 +299,9 @@ def process_audio_to_local(
                     _transcode_plain(tmp_src, dst_local, out_fmt, codec_sr, ffmpeg_exe)
                     reencoded = True
                 else:
-                    _transcode_linear_gain(tmp_src, dst_local, out_fmt, bake_plan.applied_gain_db, codec_sr, ffmpeg_exe)
+                    _transcode_linear_gain(
+                        tmp_src, dst_local, out_fmt, bake_plan.applied_gain_db, codec_sr, ffmpeg_exe
+                    )
                     reencoded = True
             else:
                 loudnorm_sr = resolve_effective_sample_rate(

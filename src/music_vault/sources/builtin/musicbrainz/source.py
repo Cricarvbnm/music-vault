@@ -94,7 +94,9 @@ def _get_json(session: requests.Session, url: str, params: dict[str, Any]) -> di
     return resp.json()
 
 
-def _search_metadata(payload: dict[str, Any], settings: dict[str, Any], context: dict[str, Any]) -> list[dict[str, Any]]:
+def _search_metadata(
+    payload: dict[str, Any], settings: dict[str, Any], context: dict[str, Any]
+) -> list[dict[str, Any]]:
     base = (settings.get("baseUrl") or "https://musicbrainz.org/ws/2").rstrip("/")
     caa_base = (settings.get("coverArtBaseUrl") or "https://coverartarchive.org").rstrip("/")
 
@@ -116,7 +118,11 @@ def _search_metadata(payload: dict[str, Any], settings: dict[str, Any], context:
 
     with _make_session(context) as session:
         data = _get_json(session, f"{base}/recording", {"query": query_str, "fmt": "json", "limit": 12})
-    print(f"[musicbrainz] query={query_str!r} -> {len(data.get('recordings') or [])} recordings", file=sys.stderr, flush=True)
+    print(
+        f"[musicbrainz] query={query_str!r} -> {len(data.get('recordings') or [])} recordings",
+        file=sys.stderr,
+        flush=True,
+    )
 
     results: list[dict[str, Any]] = []
     for rec in data.get("recordings") or []:
@@ -148,7 +154,9 @@ def _search_metadata(payload: dict[str, Any], settings: dict[str, Any], context:
     return results
 
 
-def _get_metadata_detail(payload: dict[str, Any], settings: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
+def _get_metadata_detail(
+    payload: dict[str, Any], settings: dict[str, Any], context: dict[str, Any]
+) -> dict[str, Any]:
     base = (settings.get("baseUrl") or "https://musicbrainz.org/ws/2").rstrip("/")
     caa_base = (settings.get("coverArtBaseUrl") or "https://coverartarchive.org").rstrip("/")
 
@@ -228,7 +236,9 @@ def _get_metadata_detail(payload: dict[str, Any], settings: dict[str, Any], cont
         "artists": _join_artist_credit(rec.get("artist-credit")) or list(payload.get("artists") or []),
         "composers": composers,
         "album": (chosen_rel.get("title") if chosen_rel else "") or payload.get("album") or "",
-        "year": _extract_year((chosen_rel.get("date") if chosen_rel else "") or rec.get("first-release-date")),
+        "year": _extract_year(
+            (chosen_rel.get("date") if chosen_rel else "") or rec.get("first-release-date")
+        ),
         "genres": genres[:6],
         "durationMs": rec.get("length") or payload.get("durationMs"),
         "coverUrl": cover_url,
@@ -258,7 +268,11 @@ def handle_request(req: dict[str, Any]) -> dict[str, Any]:
         elif action == "getMetadataDetail":
             result = _get_metadata_detail(payload, settings, context)
         else:
-            return {"id": req_id, "ok": False, "error": {"code": "UNSUPPORTED_ACTION", "message": f"Unsupported action: {action}"}}
+            return {
+                "id": req_id,
+                "ok": False,
+                "error": {"code": "UNSUPPORTED_ACTION", "message": f"Unsupported action: {action}"},
+            }
         return {"id": req_id, "ok": True, "result": result}
     except requests.HTTPError as exc:
         code = f"HTTP_{exc.response.status_code}" if exc.response is not None else "HTTP_ERROR"
@@ -281,7 +295,10 @@ def main() -> None:
         try:
             req = json.loads(raw)
         except Exception as exc:
-            print(json.dumps({"id": "", "ok": False, "error": {"code": "BAD_JSON", "message": str(exc)}}), flush=True)
+            print(
+                json.dumps({"id": "", "ok": False, "error": {"code": "BAD_JSON", "message": str(exc)}}),
+                flush=True,
+            )
             continue
         resp = handle_request(req)
         print(json.dumps(resp, ensure_ascii=False), flush=True)

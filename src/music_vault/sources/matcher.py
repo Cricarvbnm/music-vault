@@ -57,15 +57,13 @@ def score_candidate(
     c_title = _norm_text(title)
     title_sim = SequenceMatcher(None, q_title, c_title).ratio() if (q_title and c_title) else 0.0
 
-    q_artists = [_norm_text(a) for a in (query.artists or ([query.artist] if query.artist else [])) if _norm_text(a)]
+    q_artists = [
+        _norm_text(a) for a in (query.artists or ([query.artist] if query.artist else [])) if _norm_text(a)
+    ]
     c_artists = [_norm_text(a) for a in artists if _norm_text(a)]
 
     if q_artists and c_artists:
-        artist_sim = max(
-            SequenceMatcher(None, qa, ca).ratio()
-            for qa in q_artists
-            for ca in c_artists
-        )
+        artist_sim = max(SequenceMatcher(None, qa, ca).ratio() for qa in q_artists for ca in c_artists)
         w_title, w_artist, w_dur = 0.55, 0.30, 0.15
     elif q_artists and not c_artists:
         artist_sim = 0.0
@@ -309,7 +307,9 @@ def search_metadata_for_track(
     q_title = (title if title is not None else meta.title).strip()
     q_artist = (artist if artist is not None else (meta.artists[0] if meta.artists else "")).strip()
     q_album = album.strip()
-    rank_artists = list(dict.fromkeys([a for a in ([q_artist] if q_artist else []) + list(meta.artists) if a]))
+    rank_artists = list(
+        dict.fromkeys([a for a in ([q_artist] if q_artist else []) + list(meta.artists) if a])
+    )
     rank_query = SearchQuery(
         title=q_title,
         artist=rank_artists[0] if rank_artists else "",
@@ -365,7 +365,9 @@ def search_lyrics_for_track(
     q_title = (title if title is not None else meta.title).strip()
     q_artist = (artist if artist is not None else (meta.artists[0] if meta.artists else "")).strip()
     q_album = album.strip()
-    rank_artists = list(dict.fromkeys([a for a in ([q_artist] if q_artist else []) + list(meta.artists) if a]))
+    rank_artists = list(
+        dict.fromkeys([a for a in ([q_artist] if q_artist else []) + list(meta.artists) if a])
+    )
     rank_query = SearchQuery(
         title=q_title,
         artist=rank_artists[0] if rank_artists else "",
@@ -431,7 +433,9 @@ def _payload_to_document(payload: LyricsPayload, fallback_origin: str) -> Lyrics
                 for k, v in (raw.get("translations") or {}).items()
                 if str(k).strip() and str(v).strip()
             }
-            lines.append(LyricLine(start_ms=start_ms, end_ms=end_ms, text=text, ruby=ruby, translations=trans))
+            lines.append(
+                LyricLine(start_ms=start_ms, end_ms=end_ms, text=text, ruby=ruby, translations=trans)
+            )
         lines.sort(key=lambda ln: ln.start_ms)
         return LyricsDocument(lang=payload.lang, origin=origin, lines=lines)
 
@@ -806,7 +810,9 @@ def prepare_batch_proposals(
                     if not prop.source_id:
                         prop.source_id = lbest.source_id
 
-        has_changes = bool(prop.meta_fields_to_fill or prop.fill_cover or (prop.lyrics_doc and prop.lyrics_doc.lines))
+        has_changes = bool(
+            prop.meta_fields_to_fill or prop.fill_cover or (prop.lyrics_doc and prop.lyrics_doc.lines)
+        )
         if not has_changes:
             prop.note = "无新增空字段可补齐"
         prop.checked = has_changes and (prop.confidence >= min_confidence)
@@ -845,12 +851,16 @@ def apply_batch_proposals(
 
                 if prop.fill_cover and not meta.cover_hash and cand.cover_url:
                     try:
-                        img = download_cover_bytes(cand.cover_url, headers=cand.cover_headers, proxy_url=proxy_url)
+                        img = download_cover_bytes(
+                            cand.cover_url, headers=cand.cover_headers, proxy_url=proxy_url
+                        )
                         meta.cover_hash = workspace.store_cover(img)
                         summary["covers"] += 1
                         changed = True
                     except Exception as exc:
-                        summary["errors"].append({"track_id": prop.track_id, "error": f"Cover download failed: {exc}"})
+                        summary["errors"].append(
+                            {"track_id": prop.track_id, "error": f"Cover download failed: {exc}"}
+                        )
 
                 if changed and cand.source_id and cand.id:
                     meta.external_ids[cand.source_id] = cand.id

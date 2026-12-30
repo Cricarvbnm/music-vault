@@ -28,7 +28,9 @@ def _make_session(context: dict[str, Any]) -> requests.Session:
     return session
 
 
-def _search_metadata(payload: dict[str, Any], settings: dict[str, Any], context: dict[str, Any]) -> list[dict[str, Any]]:
+def _search_metadata(
+    payload: dict[str, Any], settings: dict[str, Any], context: dict[str, Any]
+) -> list[dict[str, Any]]:
     base = (settings.get("baseUrl") or "https://itunes.apple.com").rstrip("/")
     country = (settings.get("country") or "US").strip().upper()
 
@@ -96,7 +98,11 @@ def handle_request(req: dict[str, Any]) -> dict[str, Any]:
         if action == "searchMetadata":
             result = _search_metadata(payload, settings, context)
         else:
-            return {"id": req_id, "ok": False, "error": {"code": "UNSUPPORTED_ACTION", "message": f"Unsupported action: {action}"}}
+            return {
+                "id": req_id,
+                "ok": False,
+                "error": {"code": "UNSUPPORTED_ACTION", "message": f"Unsupported action: {action}"},
+            }
         return {"id": req_id, "ok": True, "result": result}
     except requests.HTTPError as exc:
         code = f"HTTP_{exc.response.status_code}" if exc.response is not None else "HTTP_ERROR"
@@ -117,7 +123,10 @@ def main() -> None:
         try:
             req = json.loads(raw)
         except Exception as exc:
-            print(json.dumps({"id": "", "ok": False, "error": {"code": "BAD_JSON", "message": str(exc)}}), flush=True)
+            print(
+                json.dumps({"id": "", "ok": False, "error": {"code": "BAD_JSON", "message": str(exc)}}),
+                flush=True,
+            )
             continue
         resp = handle_request(req)
         print(json.dumps(resp, ensure_ascii=False), flush=True)

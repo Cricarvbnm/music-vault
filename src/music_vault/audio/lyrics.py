@@ -135,7 +135,9 @@ def merge_lrc_translations(
     tolerance_ms: int = 50,
 ) -> LyricsDocument:
     """Merge a primary LRC string with separate per-language translation LRCs by timestamp tolerance."""
-    active_translations = {k.strip(): v for k, v in (translations_lrc or {}).items() if k.strip() and v and v.strip()}
+    active_translations = {
+        k.strip(): v for k, v in (translations_lrc or {}).items() if k.strip() and v and v.strip()
+    }
     if not active_translations:
         doc = parse_lrc(primary_lrc, origin=origin)
         doc.lang = lang

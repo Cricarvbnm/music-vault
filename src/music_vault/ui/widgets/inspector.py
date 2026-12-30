@@ -515,7 +515,9 @@ class TrackInspector(QWidget):
         self.profile_combo = QComboBox()
         self.profile_combo.setMinimumWidth(0)
         self.profile_combo.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        self.profile_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.profile_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
         exp_btn = QPushButton(" 导出此曲目")
         exp_btn.setObjectName("primaryBtn")
         exp_btn.setIcon(make_icon("download", "#ffffff", 13))
@@ -710,9 +712,7 @@ class TrackInspector(QWidget):
         self.ms_no_cover_val.setText(str(no_cover))
         self.ms_no_lyrics_val_safe(no_lyrics)
         self.ms_missing_val.setText(str(missing_src))
-        self.ms_missing_val.setStyleSheet(
-            "color: #f87171;" if missing_src > 0 else "color: #eef2fa;"
-        )
+        self.ms_missing_val.setStyleSheet("color: #f87171;" if missing_src > 0 else "color: #eef2fa;")
         self.stack.setCurrentIndex(2)
 
     def ms_no_lyrics_val_safe(self, count: int) -> None:
@@ -726,7 +726,9 @@ class TrackInspector(QWidget):
             self,
             "未保存的修改",
             "当前曲目有未保存的修改，是否保存或放弃？",
-            QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Save
+            | QMessageBox.StandardButton.Discard
+            | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Save,
         )
         if ans == QMessageBox.StandardButton.Save:
@@ -807,7 +809,7 @@ class TrackInspector(QWidget):
     def _clear_tech_pills(self) -> None:
         while self.tech_pills_row.count() > 1:
             item = self.tech_pills_row.takeAt(0)
-            w = item.widget()
+            w = item.widget() if item is not None else None
             if w is not None:
                 w.hide()
                 w.setParent(None)

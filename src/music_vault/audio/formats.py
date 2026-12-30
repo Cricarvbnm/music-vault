@@ -6,12 +6,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from mutagen.flac import FLAC, Picture
+from mutagen.flac import FLAC, Picture, VCFLACDict
 from mutagen.id3 import (
     APIC,
     COMM,
     ID3,
-    ID3NoHeaderError,
     TALB,
     TCOM,
     TCON,
@@ -23,6 +22,7 @@ from mutagen.id3 import (
     TRCK,
     TXXX,
     USLT,
+    ID3NoHeaderError,
 )
 from mutagen.mp3 import MP3
 
@@ -55,8 +55,7 @@ class AudioFormatHandler(Protocol):
     format_name: str
     extensions: tuple[str, ...]
 
-    def read_metadata(self, path: Path) -> RawAudioMetadata:
-        ...
+    def read_metadata(self, path: Path) -> RawAudioMetadata: ...
 
     def write_metadata(
         self,
@@ -66,8 +65,7 @@ class AudioFormatHandler(Protocol):
         cover_bytes: bytes | None,
         loudness: LoudnessInfo | None,
         profile: ExportProfile,
-    ) -> None:
-        ...
+    ) -> None: ...
 
 
 def _detect_mime(data: bytes) -> str:
@@ -118,7 +116,7 @@ def _effective_artists(meta: TrackMeta, profile: ExportProfile) -> list[str]:
 
 class MP3FormatHandler:
     format_name = "mp3"
-    extensions = (".mp3",)
+    extensions: tuple[str, ...] = (".mp3",)
 
     def read_metadata(self, path: Path) -> RawAudioMetadata:
         audio = MP3(str(path))
@@ -126,8 +124,8 @@ class MP3FormatHandler:
         if audio.info:
             if audio.info.length:
                 raw.duration_ms = int(audio.info.length * 1000)
-            raw.bitrate = int(audio.info.bitrate) if getattr(audio.info, "bitrate", None) else None
-            raw.sample_rate = int(audio.info.sample_rate) if getattr(audio.info, "sample_rate", None) else None
+            raw.bitrate = int(value) if (value := getattr(audio.info, "bitrate", None)) else None
+            raw.sample_rate = int(value) if (value := getattr(audio.info, "sample_rate", None)) else None
 
         tags = audio.tags
         if not tags:
@@ -201,7 +199,21 @@ class MP3FormatHandler:
         except ID3NoHeaderError:
             tags = ID3()
 
-        for prefix in ("TIT2", "TPE1", "TPE2", "TCOM", "TALB", "TRCK", "TPOS", "TDRC", "TCON", "COMM", "USLT", "SYLT", "APIC"):
+        for prefix in (
+            "TIT2",
+            "TPE1",
+            "TPE2",
+            "TCOM",
+            "TALB",
+            "TRCK",
+            "TPOS",
+            "TDRC",
+            "TCON",
+            "COMM",
+            "USLT",
+            "SYLT",
+            "APIC",
+        ):
             tags.delall(prefix)
         for desc in (
             "ARTISTS",
@@ -245,16 +257,26 @@ class MP3FormatHandler:
         if lyrics_text and lyrics_text.strip() and profile.lyrics_mode in ("embed", "both"):
             tags.add(USLT(encoding=3, lang="eng", desc="", text=lyrics_text))
         if loudness is not None and profile.loudness == "replaygain":
-            tags.add(TXXX(encoding=3, desc="REPLAYGAIN_TRACK_GAIN", text=[f"{loudness.track_gain_db:+.2f} dB"]))
-            tags.add(TXXX(encoding=3, desc="REPLAYGAIN_TRACK_PEAK", text=[f"{loudness.track_peak_linear:.6f}"]))
-            tags.add(TXXX(encoding=3, desc="REPLAYGAIN_REFERENCE_LOUDNESS", text=[f"{loudness.reference_lufs:.2f} LUFS"]))
+            tags.add(
+                TXXX(encoding=3, desc="REPLAYGAIN_TRACK_GAIN", text=[f"{loudness.track_gain_db:+.2f} dB"])
+            )
+            tags.add(
+                TXXX(encoding=3, desc="REPLAYGAIN_TRACK_PEAK", text=[f"{loudness.track_peak_linear:.6f}"])
+            )
+            tags.add(
+                TXXX(
+                    encoding=3,
+                    desc="REPLAYGAIN_REFERENCE_LOUDNESS",
+                    text=[f"{loudness.reference_lufs:.2f} LUFS"],
+                )
+            )
 
         tags.save(str(path), v2_version=4)
 
 
 class FLACFormatHandler:
     format_name = "flac"
-    extensions = (".flac",)
+    extensions: tuple[str, ...] = (".flac",)
 
     def read_metadata(self, path: Path) -> RawAudioMetadata:
         audio = FLAC(str(path))
@@ -262,10 +284,10 @@ class FLACFormatHandler:
         if audio.info:
             if audio.info.length:
                 raw.duration_ms = int(audio.info.length * 1000)
-            raw.bitrate = int(audio.info.bitrate) if getattr(audio.info, "bitrate", None) else None
-            raw.sample_rate = int(audio.info.sample_rate) if getattr(audio.info, "sample_rate", None) else None
+            raw.bitrate = int(value) if (value := getattr(audio.info, "bitrate", None)) else None
+            raw.sample_rate = int(value) if (value := getattr(audio.info, "sample_rate", None)) else None
 
-        if audio.tags:
+        if isinstance(audio.tags, VCFLACDict):
             if "title" in audio.tags and audio.tags["title"]:
                 raw.title = str(audio.tags["title"][0]).strip()
             artists_list: list[str] = []
@@ -330,7 +352,8 @@ class FLACFormatHandler:
         audio = FLAC(str(path))
         if audio.tags is None:
             audio.add_tags()
-        assert audio.tags is not None
+        if not isinstance(audio.tags, VCFLACDict):
+            raise ValueError("Expected FLAC Vorbis comments")
 
         for key in (
             "title",

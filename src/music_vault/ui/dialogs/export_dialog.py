@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -88,7 +90,7 @@ _LYRICS_TEMPLATE_OPTIONS = [
 ]
 
 
-def _fill_combo(combo: QComboBox, options: list[tuple[str, object]]) -> None:
+def _fill_combo(combo: QComboBox, options: Sequence[tuple[str, object]]) -> None:
     combo.clear()
     for label, value in options:
         combo.addItem(label, value)
@@ -153,7 +155,9 @@ class ExportProfilesDialog(QDialog):
         out_row.addWidget(out_btn)
 
         self.tpl_edit = QLineEdit()
-        self.tpl_edit.setPlaceholderText("变量: {source} {title} {artists} {album_artist} {album} {track_number} {year}")
+        self.tpl_edit.setPlaceholderText(
+            "变量: {source} {title} {artists} {album_artist} {album} {track_number} {year}"
+        )
         self.tpl_edit.textChanged.connect(self._update_preview)
         self.preview_lbl = QLabel("")
         self.preview_lbl.setObjectName("monoText")
@@ -287,22 +291,24 @@ class ExportProfilesDialog(QDialog):
             cur_id = cur.id
             cur_lra = cur.lra_target
         sr_data = self.sr_combo.currentData()
-        return ExportProfile(
-            id=cur_id,
-            name=self.name_edit.text().strip() or cur_id,
-            output_dir=self.out_dir_edit.text().strip(),
-            path_template=self.tpl_edit.text().strip() or "{source}/{title} - {artists}",
-            format=str(self.fmt_combo.currentData() or "mp3-v0"),  # type: ignore[arg-type]
-            loudness=str(self.loud_combo.currentData() or "replaygain"),  # type: ignore[arg-type]
-            bake_mode=str(self.bake_mode_combo.currentData() or "linear"),  # type: ignore[arg-type]
-            target_lufs=self.lufs_spin.value(),
-            true_peak_db=self.tp_spin.value(),
-            lra_target=cur_lra,
-            sample_rate=int(sr_data) if sr_data is not None else None,
-            include_composers_in_artists=self.inc_comp_chk.isChecked(),
-            lyrics_mode=str(self.lyr_mode_combo.currentData() or "embed"),  # type: ignore[arg-type]
-            lyrics_template=str(self.lyr_tpl_combo.currentData() or "bilingual_same_ts"),  # type: ignore[arg-type]
-            lyrics_translation_lang=self.lyr_lang_edit.text().strip(),
+        return ExportProfile.model_validate(
+            dict(
+                id=cur_id,
+                name=self.name_edit.text().strip() or cur_id,
+                output_dir=self.out_dir_edit.text().strip(),
+                path_template=self.tpl_edit.text().strip() or "{source}/{title} - {artists}",
+                format=str(self.fmt_combo.currentData() or "mp3-v0"),
+                loudness=str(self.loud_combo.currentData() or "replaygain"),
+                bake_mode=str(self.bake_mode_combo.currentData() or "linear"),
+                target_lufs=self.lufs_spin.value(),
+                true_peak_db=self.tp_spin.value(),
+                lra_target=cur_lra,
+                sample_rate=int(sr_data) if sr_data is not None else None,
+                include_composers_in_artists=self.inc_comp_chk.isChecked(),
+                lyrics_mode=str(self.lyr_mode_combo.currentData() or "embed"),
+                lyrics_template=str(self.lyr_tpl_combo.currentData() or "bilingual_same_ts"),
+                lyrics_translation_lang=self.lyr_lang_edit.text().strip(),
+            )
         )
 
     def _set_sample_rate_combo(self, sample_rate: int | None) -> None:
@@ -453,7 +459,9 @@ class ExportProfilesDialog(QDialog):
 
 
 class ExportRunDialog(QDialog):
-    def __init__(self, track_count: int, profiles: list[ExportProfile], parent: QWidget | None = None) -> None:
+    def __init__(
+        self, track_count: int, profiles: list[ExportProfile], parent: QWidget | None = None
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("导出曲目")
         self.resize(440, 210)

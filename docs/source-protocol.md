@@ -96,13 +96,15 @@ payload = req.get("payload") or {}
 print(f"Handling {action}", file=sys.stderr)
 
 if action == "searchLyrics":
-    result = [{
-        "id": "1",
-        "title": payload.get("title", ""),
-        "artists": payload.get("artists", []),
-        "hasSynced": True,
-        "extra": {"lrc": "[00:01.00]Hello world"},
-    }]
+    result = [
+        {
+            "id": "1",
+            "title": payload.get("title", ""),
+            "artists": payload.get("artists", []),
+            "hasSynced": True,
+            "extra": {"lrc": "[00:01.00]Hello world"},
+        }
+    ]
 elif action == "getLyrics":
     result = {"format": "lrc", "lrc": (payload.get("extra") or {}).get("lrc", "")}
 else:
