@@ -87,6 +87,50 @@ class SourceRegistry:
         raw = json.loads(manifest_path.read_text(encoding="utf-8"))
         return SourceManifest.model_validate(raw)
 
+    def _try_register_source_dir(
+        self,
+        folder: Path,
+        *,
+        builtin: bool,
+        linked: bool,
+        enabled_map: dict[str, bool],
+        discovered: dict[str, InstalledSource],
+    ) -> None:
+        if not folder.is_dir() or not (folder / "source.json").is_file():
+            return
+        try:
+            manifest = self.validate_source_dir(folder)
+        except Exception:
+            return
+        if not builtin and manifest.id in discovered and discovered[manifest.id].builtin:
+            return
+        discovered[manifest.id] = InstalledSource(
+            manifest=manifest,
+            source_dir=folder.resolve(),
+            builtin=builtin,
+            linked=linked,
+            enabled=bool(enabled_map.get(manifest.id, True)),
+        )
+
+    def _scan_source_container(
+        self,
+        container: Path,
+        *,
+        builtin: bool,
+        enabled_map: dict[str, bool],
+        discovered: dict[str, InstalledSource],
+    ) -> None:
+        if not container.is_dir():
+            return
+        for child in sorted(container.iterdir()):
+            self._try_register_source_dir(
+                child,
+                builtin=builtin,
+                linked=False,
+                enabled_map=enabled_map,
+                discovered=discovered,
+            )
+
     def list_sources(
         self,
         capability: str | None = None,
@@ -98,60 +142,19 @@ class SourceRegistry:
         enabled_map: dict[str, bool] = state["enabled"]
 
         discovered: dict[str, InstalledSource] = {}
-
-        # 1. Built-in sources
-        if self.builtin_dir.is_dir():
-            for child in sorted(self.builtin_dir.iterdir()):
-                if not child.is_dir() or not (child / "source.json").is_file():
-                    continue
-                try:
-                    manifest = self.validate_source_dir(child)
-                except Exception:
-                    continue
-                discovered[manifest.id] = InstalledSource(
-                    manifest=manifest,
-                    source_dir=child.resolve(),
-                    builtin=True,
-                    linked=False,
-                    enabled=bool(enabled_map.get(manifest.id, True)),
-                )
-
-        # 2. Imported copies inside sources/installed/
-        if self.installed_dir.is_dir():
-            for child in sorted(self.installed_dir.iterdir()):
-                if not child.is_dir() or not (child / "source.json").is_file():
-                    continue
-                try:
-                    manifest = self.validate_source_dir(child)
-                except Exception:
-                    continue
-                if manifest.id in discovered and discovered[manifest.id].builtin:
-                    continue
-                discovered[manifest.id] = InstalledSource(
-                    manifest=manifest,
-                    source_dir=child.resolve(),
-                    builtin=False,
-                    linked=False,
-                    enabled=bool(enabled_map.get(manifest.id, True)),
-                )
-
-        # 3. User-linked local directories
+        self._scan_source_container(
+            self.builtin_dir, builtin=True, enabled_map=enabled_map, discovered=discovered
+        )
+        self._scan_source_container(
+            self.installed_dir, builtin=False, enabled_map=enabled_map, discovered=discovered
+        )
         for raw_dir in state["linked_dirs"]:
-            folder = Path(raw_dir)
-            if not folder.is_dir() or not (folder / "source.json").is_file():
-                continue
-            try:
-                manifest = self.validate_source_dir(folder)
-            except Exception:
-                continue
-            if manifest.id in discovered and discovered[manifest.id].builtin:
-                continue
-            discovered[manifest.id] = InstalledSource(
-                manifest=manifest,
-                source_dir=folder.resolve(),
+            self._try_register_source_dir(
+                Path(raw_dir),
                 builtin=False,
                 linked=True,
-                enabled=bool(enabled_map.get(manifest.id, True)),
+                enabled_map=enabled_map,
+                discovered=discovered,
             )
 
         # Apply ordering: explicit order first, then remaining sorted by (not builtin, id)

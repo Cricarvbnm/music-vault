@@ -224,6 +224,144 @@ class SourceRunner:
             return None, "eof"
         return line, "ok"
 
+    @staticmethod
+    def _error_trace(
+        source_id: str,
+        action: str,
+        elapsed_ms: int,
+        error_code: str,
+        error_message: str,
+        stderr_logs: list[str] | None = None,
+    ) -> SourceExecutionTrace:
+        return SourceExecutionTrace(
+            source_id=source_id,
+            action=action,
+            ok=False,
+            elapsed_ms=elapsed_ms,
+            error_code=error_code,
+            error_message=error_message,
+            stderr_logs=stderr_logs or [],
+        )
+
+    def _abort_session(
+        self,
+        source_id: str,
+        session: _PersistentProcess,
+        *,
+        persistent: bool,
+        graceful: bool = False,
+    ) -> None:
+        if persistent:
+            self._discard_session(source_id, session)
+        elif graceful:
+            session.terminate_safely()
+        else:
+            session.kill_immediately()
+
+    def _exchange_line(
+        self,
+        source_id: str,
+        action: str,
+        session: _PersistentProcess,
+        raw_req: str,
+        *,
+        persistent: bool,
+        eff_timeout: float,
+        started: float,
+        cancel_event: threading.Event | None,
+    ) -> tuple[str | None, list[str], int, SourceExecutionTrace | None]:
+        with session.lock:
+            stderr_mark = session.stderr_mark()
+            try:
+                assert session.proc.stdin is not None
+                session.proc.stdin.write(raw_req)
+                session.proc.stdin.flush()
+            except Exception as exc:
+                logs = session.stderr_since(stderr_mark)
+                self._abort_session(source_id, session, persistent=persistent)
+                elapsed_ms = int((time.monotonic() - started) * 1000)
+                return (
+                    None,
+                    logs,
+                    elapsed_ms,
+                    self._error_trace(source_id, action, elapsed_ms, "WRITE_ERROR", str(exc), logs),
+                )
+
+            line, status = self._read_line_with_timeout(session, eff_timeout, cancel_event)
+            elapsed_ms = int((time.monotonic() - started) * 1000)
+
+            if status in ("timeout", "cancelled", "eof") or line is None:
+                self._abort_session(source_id, session, persistent=persistent, graceful=(status == "eof"))
+                logs = session.stderr_since(stderr_mark)
+                err_map = {
+                    "timeout": ("TIMEOUT", f"Source '{source_id}' timed out after {eff_timeout:.1f}s."),
+                    "cancelled": ("CANCELLED", "Operation cancelled."),
+                    "eof": ("EOF", "Source exited without returning a JSON response line."),
+                }
+                code, msg = err_map.get(
+                    status, ("EOF", "Source exited without returning a JSON response line.")
+                )
+                return (
+                    None,
+                    logs,
+                    elapsed_ms,
+                    self._error_trace(source_id, action, elapsed_ms, code, msg, logs),
+                )
+
+            # For one-shot sources, close cleanly after receiving response
+            if not persistent:
+                session.terminate_safely()
+            logs = session.stderr_since(stderr_mark, wait=persistent)
+            return line, logs, elapsed_ms, None
+
+    def _parse_response(
+        self,
+        source_id: str,
+        action: str,
+        line: str,
+        elapsed_ms: int,
+        logs: list[str],
+        *,
+        persistent: bool,
+        session: _PersistentProcess,
+    ) -> SourceExecutionTrace:
+        try:
+            resp = json.loads(line.strip())
+        except Exception as exc:
+            if persistent:
+                self._discard_session(source_id, session)
+            return self._error_trace(
+                source_id,
+                action,
+                elapsed_ms,
+                "INVALID_JSON",
+                f"Invalid JSON response: {exc} | raw={line[:200]!r}",
+                logs,
+            )
+
+        if not isinstance(resp, dict):
+            return self._error_trace(
+                source_id, action, elapsed_ms, "INVALID_PROTOCOL", "Response must be a JSON object.", logs
+            )
+
+        if resp.get("ok"):
+            return SourceExecutionTrace(
+                source_id=source_id,
+                action=action,
+                ok=True,
+                elapsed_ms=elapsed_ms,
+                result=resp.get("result"),
+                stderr_logs=logs,
+            )
+
+        err = resp.get("error") or {}
+        if isinstance(err, str):
+            err_code, err_msg = "SOURCE_ERROR", err
+        else:
+            err_code = str(err.get("code") or "SOURCE_ERROR")
+            err_msg = str(err.get("message") or "Unknown source error")
+        return self._error_trace(source_id, action, elapsed_ms, err_code, err_msg, logs)
+
     def invoke(
         self,
         installed: InstalledSource,
@@ -239,41 +377,23 @@ class SourceRunner:
         eff_timeout = float(timeout_sec if timeout_sec is not None else installed.manifest.timeout_sec)
 
         if cancel_event is not None and cancel_event.is_set():
-            return SourceExecutionTrace(
-                source_id=sid,
-                action=action,
-                ok=False,
-                elapsed_ms=0,
-                error_code="CANCELLED",
-                error_message="Operation cancelled before start.",
-            )
+            return self._error_trace(sid, action, 0, "CANCELLED", "Operation cancelled before start.")
 
         if not self._wait_rate_limit(sid, installed.manifest.rate_limit_ms, cancel_event):
-            return SourceExecutionTrace(
-                source_id=sid,
-                action=action,
-                ok=False,
-                elapsed_ms=int((time.monotonic() - started) * 1000),
-                error_code="CANCELLED",
-                error_message="Operation cancelled during rate-limit wait.",
+            elapsed_ms = int((time.monotonic() - started) * 1000)
+            return self._error_trace(
+                sid, action, elapsed_ms, "CANCELLED", "Operation cancelled during rate-limit wait."
             )
 
         persistent = installed.manifest.persistent
         try:
             session = self._get_or_spawn_persistent(installed) if persistent else self._spawn(installed)
         except Exception as exc:
-            return SourceExecutionTrace(
-                source_id=sid,
-                action=action,
-                ok=False,
-                elapsed_ms=int((time.monotonic() - started) * 1000),
-                error_code="SPAWN_ERROR",
-                error_message=str(exc),
-            )
+            elapsed_ms = int((time.monotonic() - started) * 1000)
+            return self._error_trace(sid, action, elapsed_ms, "SPAWN_ERROR", str(exc))
 
-        req_id = f"req_{uuid.uuid4().hex[:8]}"
         req_obj = {
-            "id": req_id,
+            "id": f"req_{uuid.uuid4().hex[:8]}",
             "action": action,
             "payload": payload,
             "settings": dict(settings or {}),
@@ -284,131 +404,21 @@ class SourceRunner:
         }
         raw_req = json.dumps(req_obj, ensure_ascii=False) + "\n"
 
-        with session.lock:
-            stderr_mark = session.stderr_mark()
-            try:
-                assert session.proc.stdin is not None
-                session.proc.stdin.write(raw_req)
-                session.proc.stdin.flush()
-            except Exception as exc:
-                logs = session.stderr_since(stderr_mark)
-                if persistent:
-                    self._discard_session(sid, session)
-                else:
-                    session.kill_immediately()
-                return SourceExecutionTrace(
-                    source_id=sid,
-                    action=action,
-                    ok=False,
-                    elapsed_ms=int((time.monotonic() - started) * 1000),
-                    error_code="WRITE_ERROR",
-                    error_message=str(exc),
-                    stderr_logs=logs,
-                )
+        line, logs, elapsed_ms, err_trace = self._exchange_line(
+            sid,
+            action,
+            session,
+            raw_req,
+            persistent=persistent,
+            eff_timeout=eff_timeout,
+            started=started,
+            cancel_event=cancel_event,
+        )
+        if err_trace is not None or line is None:
+            return err_trace or self._error_trace(sid, action, elapsed_ms, "EOF", "Empty response.", logs)
 
-            line, status = self._read_line_with_timeout(session, eff_timeout, cancel_event)
-            elapsed_ms = int((time.monotonic() - started) * 1000)
-
-            if status == "timeout":
-                if persistent:
-                    self._discard_session(sid, session)
-                else:
-                    session.kill_immediately()
-                return SourceExecutionTrace(
-                    source_id=sid,
-                    action=action,
-                    ok=False,
-                    elapsed_ms=elapsed_ms,
-                    error_code="TIMEOUT",
-                    error_message=f"Source '{sid}' timed out after {eff_timeout:.1f}s.",
-                    stderr_logs=session.stderr_since(stderr_mark),
-                )
-
-            if status == "cancelled":
-                if persistent:
-                    self._discard_session(sid, session)
-                else:
-                    session.kill_immediately()
-                return SourceExecutionTrace(
-                    source_id=sid,
-                    action=action,
-                    ok=False,
-                    elapsed_ms=elapsed_ms,
-                    error_code="CANCELLED",
-                    error_message="Operation cancelled.",
-                    stderr_logs=session.stderr_since(stderr_mark),
-                )
-
-            if status == "eof" or line is None:
-                if persistent:
-                    self._discard_session(sid, session)
-                else:
-                    session.terminate_safely()
-                return SourceExecutionTrace(
-                    source_id=sid,
-                    action=action,
-                    ok=False,
-                    elapsed_ms=elapsed_ms,
-                    error_code="EOF",
-                    error_message="Source exited without returning a JSON response line.",
-                    stderr_logs=session.stderr_since(stderr_mark),
-                )
-
-            # For one-shot sources, close cleanly after receiving response
-            if not persistent:
-                session.terminate_safely()
-            logs = session.stderr_since(stderr_mark, wait=persistent)
-
-        try:
-            resp = json.loads(line.strip())
-        except Exception as exc:
-            if persistent:
-                self._discard_session(sid, session)
-            return SourceExecutionTrace(
-                source_id=sid,
-                action=action,
-                ok=False,
-                elapsed_ms=elapsed_ms,
-                error_code="INVALID_JSON",
-                error_message=f"Invalid JSON response: {exc} | raw={line[:200]!r}",
-                stderr_logs=logs,
-            )
-
-        if not isinstance(resp, dict):
-            return SourceExecutionTrace(
-                source_id=sid,
-                action=action,
-                ok=False,
-                elapsed_ms=elapsed_ms,
-                error_code="INVALID_PROTOCOL",
-                error_message="Response must be a JSON object.",
-                stderr_logs=logs,
-            )
-
-        if resp.get("ok"):
-            return SourceExecutionTrace(
-                source_id=sid,
-                action=action,
-                ok=True,
-                elapsed_ms=elapsed_ms,
-                result=resp.get("result"),
-                stderr_logs=logs,
-            )
-
-        err = resp.get("error") or {}
-        if isinstance(err, str):
-            err_code, err_msg = "SOURCE_ERROR", err
-        else:
-            err_code = str(err.get("code") or "SOURCE_ERROR")
-            err_msg = str(err.get("message") or "Unknown source error")
-        return SourceExecutionTrace(
-            source_id=sid,
-            action=action,
-            ok=False,
-            elapsed_ms=elapsed_ms,
-            error_code=err_code,
-            error_message=err_msg,
-            stderr_logs=logs,
+        return self._parse_response(
+            sid, action, line, elapsed_ms, logs, persistent=persistent, session=session
         )
 
     def close_source(self, source_id: str) -> None:

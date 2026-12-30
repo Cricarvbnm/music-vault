@@ -154,6 +154,70 @@ def _search_metadata(
     return results
 
 
+def _collect_composer_names(relations: list[dict[str, Any]], out: list[str]) -> None:
+    for rel in relations:
+        if str(rel.get("type") or "").lower() == "composer" and rel.get("artist"):
+            name = str(rel["artist"].get("name") or "").strip()
+            if name and name not in out:
+                out.append(name)
+
+
+def _extract_composers(rec: dict[str, Any]) -> list[str]:
+    composers: list[str] = []
+    relations = rec.get("relations") or []
+    _collect_composer_names(relations, composers)
+    for rel in relations:
+        work = rel.get("work") or {}
+        _collect_composer_names(work.get("relations") or [], composers)
+    return composers
+
+
+def _extract_genres(rec: dict[str, Any]) -> list[str]:
+    genres: list[str] = []
+    for g in rec.get("genres") or []:
+        name = str(g.get("name") or "").strip()
+        if name and name not in genres:
+            genres.append(name)
+    if genres:
+        return genres[:6]
+    for t in rec.get("tags") or []:
+        name = str(t.get("name") or "").strip()
+        if name and name not in genres:
+            genres.append(name)
+        if len(genres) >= 5:
+            break
+    return genres
+
+
+def _select_release(releases: list[dict[str, Any]], preferred_release_id: str) -> dict[str, Any] | None:
+    if preferred_release_id:
+        for rel in releases:
+            if str(rel.get("id") or "") == preferred_release_id:
+                return rel
+    return _pick_best_release(releases)
+
+
+def _extract_media_numbers(chosen_rel: dict[str, Any] | None) -> dict[str, int]:
+    if not chosen_rel:
+        return {}
+    media = chosen_rel.get("media") or []
+    if not media:
+        return {}
+
+    m0 = media[0]
+    nums: dict[str, int] = {"discTotal": len(media)}
+    if (disc_number := m0.get("position")) is not None:
+        nums["discNumber"] = disc_number
+    if (track_total := m0.get("track-count")) is not None:
+        nums["trackTotal"] = track_total
+    tracks = m0.get("tracks") or []
+    if tracks:
+        num_str = str(tracks[0].get("number") or "").strip()
+        if num_str.isdigit():
+            nums["trackNumber"] = int(num_str)
+    return nums
+
+
 def _get_metadata_detail(
     payload: dict[str, Any], settings: dict[str, Any], context: dict[str, Any]
 ) -> dict[str, Any]:
@@ -174,84 +238,25 @@ def _get_metadata_detail(
             {"inc": "artists+releases+work-rels+artist-rels+genres+tags", "fmt": "json"},
         )
 
-    composers: list[str] = []
-    for rel in rec.get("relations") or []:
-        rtype = str(rel.get("type") or "").lower()
-        if rtype in ("composer", "lyricist") and rel.get("artist"):
-            name = str(rel["artist"].get("name") or "").strip()
-            if name and rtype == "composer" and name not in composers:
-                composers.append(name)
-        work = rel.get("work") or {}
-        for wrel in work.get("relations") or []:
-            if str(wrel.get("type") or "").lower() == "composer" and wrel.get("artist"):
-                name = str(wrel["artist"].get("name") or "").strip()
-                if name and name not in composers:
-                    composers.append(name)
-
-    genres: list[str] = []
-    for g in rec.get("genres") or []:
-        name = str(g.get("name") or "").strip()
-        if name and name not in genres:
-            genres.append(name)
-    if not genres:
-        for t in rec.get("tags") or []:
-            name = str(t.get("name") or "").strip()
-            if name and name not in genres:
-                genres.append(name)
-            if len(genres) >= 5:
-                break
-
-    releases = rec.get("releases") or []
-    chosen_rel = None
-    if preferred_release_id:
-        for r in releases:
-            if str(r.get("id") or "") == preferred_release_id:
-                chosen_rel = r
-                break
-    if chosen_rel is None:
-        chosen_rel = _pick_best_release(releases)
-
+    chosen_rel = _select_release(rec.get("releases") or [], preferred_release_id)
     rel_id = str(chosen_rel.get("id") or "") if chosen_rel else preferred_release_id
-    track_number = None
-    track_total = None
-    disc_number = None
-    disc_total = None
-    if chosen_rel:
-        media = chosen_rel.get("media") or []
-        if media:
-            disc_total = len(media)
-            m0 = media[0]
-            disc_number = m0.get("position")
-            track_total = m0.get("track-count")
-            tracks = m0.get("tracks") or []
-            if tracks:
-                num_str = str(tracks[0].get("number") or "").strip()
-                if num_str.isdigit():
-                    track_number = int(num_str)
-
     cover_url = f"{caa_base}/release/{rel_id}/front-500" if rel_id else payload.get("coverUrl")
+
     out: dict[str, Any] = {
         "id": rec_id,
         "title": rec.get("title") or payload.get("title") or "",
         "artists": _join_artist_credit(rec.get("artist-credit")) or list(payload.get("artists") or []),
-        "composers": composers,
+        "composers": _extract_composers(rec),
         "album": (chosen_rel.get("title") if chosen_rel else "") or payload.get("album") or "",
         "year": _extract_year(
             (chosen_rel.get("date") if chosen_rel else "") or rec.get("first-release-date")
         ),
-        "genres": genres[:6],
+        "genres": _extract_genres(rec),
         "durationMs": rec.get("length") or payload.get("durationMs"),
         "coverUrl": cover_url,
         "extra": {"releaseId": rel_id} if rel_id else dict(extra),
     }
-    if track_number is not None:
-        out["trackNumber"] = track_number
-    if track_total is not None:
-        out["trackTotal"] = track_total
-    if disc_number is not None:
-        out["discNumber"] = disc_number
-    if disc_total is not None:
-        out["discTotal"] = disc_total
+    out.update(_extract_media_numbers(chosen_rel))
     return out
 
 

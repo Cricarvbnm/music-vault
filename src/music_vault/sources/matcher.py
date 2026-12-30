@@ -742,6 +742,121 @@ def format_traces_log(
     return "\n\n".join(blocks) if blocks else "暂无执行日志。"
 
 
+def _populate_proposal_metadata(
+    registry: SourceRegistry,
+    runner: SourceRunner,
+    query: SearchQuery,
+    prop: BatchTrackProposal,
+    *,
+    fill_metadata: bool,
+    need_meta_fields: list[str],
+    need_cover: bool,
+    cancel_event: threading.Event | None,
+    traces_out: list[SourceExecutionTrace] | None,
+) -> None:
+    cands, traces = search_metadata_multi(registry, runner, query, cancel_event=cancel_event)
+    if traces_out is not None:
+        traces_out.extend(traces)
+    if not cands:
+        return
+
+    detailed, detail_trace = fetch_metadata_detail(registry, runner, cands[0], cancel_event=cancel_event)
+    if traces_out is not None and detail_trace is not None:
+        traces_out.append(detail_trace)
+
+    prop.source_id = detailed.source_id
+    prop.confidence = detailed.score
+    prop.meta_candidate = detailed
+    if fill_metadata:
+        prop.meta_fields_to_fill.extend(
+            f for f in need_meta_fields if not _is_empty_val(getattr(detailed, f))
+        )
+    if need_cover and detailed.cover_url:
+        prop.fill_cover = True
+
+
+def _populate_proposal_lyrics(
+    registry: SourceRegistry,
+    runner: SourceRunner,
+    query: SearchQuery,
+    prop: BatchTrackProposal,
+    *,
+    cancel_event: threading.Event | None,
+    traces_out: list[SourceExecutionTrace] | None,
+) -> None:
+    lcands, ltraces = search_lyrics_multi(registry, runner, query, cancel_event=cancel_event)
+    if traces_out is not None:
+        traces_out.extend(ltraces)
+    if not lcands:
+        return
+
+    lbest = lcands[0]
+    doc, ltrace = fetch_lyrics_document(registry, runner, lbest, cancel_event=cancel_event)
+    if traces_out is not None:
+        traces_out.append(ltrace)
+    if not doc.lines:
+        return
+
+    prop.lyrics_source_id = lbest.source_id
+    prop.lyrics_doc = doc
+    if prop.confidence == 0.0:
+        prop.confidence = lbest.score
+    if not prop.source_id:
+        prop.source_id = lbest.source_id
+
+
+def _prepare_single_proposal(
+    workspace: Workspace,
+    registry: SourceRegistry,
+    runner: SourceRunner,
+    meta: TrackMeta,
+    *,
+    fill_metadata: bool,
+    fill_cover: bool,
+    fill_lyrics: bool,
+    min_confidence: float,
+    cancel_event: threading.Event | None,
+    traces_out: list[SourceExecutionTrace] | None,
+) -> BatchTrackProposal:
+    query = build_query_from_meta(meta)
+    prop = BatchTrackProposal(track_id=meta.track_id, title=meta.title)
+
+    need_meta_fields = [f for f in _FILL_EMPTY_META_FIELDS if _is_empty_val(getattr(meta, f))]
+    need_cover = fill_cover and not bool(meta.cover_hash)
+    need_lyrics = fill_lyrics and not bool(workspace.load_lyrics(meta.track_id).lines)
+
+    if (fill_metadata and need_meta_fields) or need_cover:
+        _populate_proposal_metadata(
+            registry,
+            runner,
+            query,
+            prop,
+            fill_metadata=fill_metadata,
+            need_meta_fields=need_meta_fields,
+            need_cover=need_cover,
+            cancel_event=cancel_event,
+            traces_out=traces_out,
+        )
+
+    if need_lyrics and not (cancel_event and cancel_event.is_set()):
+        _populate_proposal_lyrics(
+            registry,
+            runner,
+            query,
+            prop,
+            cancel_event=cancel_event,
+            traces_out=traces_out,
+        )
+
+    has_changes = bool(
+        prop.meta_fields_to_fill or prop.fill_cover or (prop.lyrics_doc and prop.lyrics_doc.lines)
+    )
+    if not has_changes:
+        prop.note = "无新增空字段可补齐"
+    prop.checked = has_changes and (prop.confidence >= min_confidence)
+    return prop
+
+
 def prepare_batch_proposals(
     workspace: Workspace,
     registry: SourceRegistry,
@@ -767,59 +882,79 @@ def prepare_batch_proposals(
             continue
         if progress_cb:
             progress_cb(idx + 1, total, meta.title)
-
-        query = build_query_from_meta(meta)
-        prop = BatchTrackProposal(track_id=tid, title=meta.title)
-
-        need_meta_fields = [f for f in _FILL_EMPTY_META_FIELDS if _is_empty_val(getattr(meta, f))]
-        need_cover = fill_cover and not bool(meta.cover_hash)
-        need_lyrics = fill_lyrics and not bool(workspace.load_lyrics(tid).lines)
-
-        if (fill_metadata and need_meta_fields) or need_cover:
-            cands, _traces = search_metadata_multi(registry, runner, query, cancel_event=cancel_event)
-            if traces_out is not None:
-                traces_out.extend(_traces)
-            if cands:
-                best = cands[0]
-                detailed, _dt = fetch_metadata_detail(registry, runner, best, cancel_event=cancel_event)
-                if traces_out is not None and _dt is not None:
-                    traces_out.append(_dt)
-                prop.source_id = detailed.source_id
-                prop.confidence = detailed.score
-                prop.meta_candidate = detailed
-                if fill_metadata:
-                    for f in need_meta_fields:
-                        if not _is_empty_val(getattr(detailed, f)):
-                            prop.meta_fields_to_fill.append(f)
-                if need_cover and detailed.cover_url:
-                    prop.fill_cover = True
-
-        if need_lyrics and not (cancel_event and cancel_event.is_set()):
-            lcands, _ltraces = search_lyrics_multi(registry, runner, query, cancel_event=cancel_event)
-            if traces_out is not None:
-                traces_out.extend(_ltraces)
-            if lcands:
-                lbest = lcands[0]
-                doc, _lt = fetch_lyrics_document(registry, runner, lbest, cancel_event=cancel_event)
-                if traces_out is not None:
-                    traces_out.append(_lt)
-                if doc.lines:
-                    prop.lyrics_source_id = lbest.source_id
-                    prop.lyrics_doc = doc
-                    if prop.confidence == 0.0:
-                        prop.confidence = lbest.score
-                    if not prop.source_id:
-                        prop.source_id = lbest.source_id
-
-        has_changes = bool(
-            prop.meta_fields_to_fill or prop.fill_cover or (prop.lyrics_doc and prop.lyrics_doc.lines)
+        proposals.append(
+            _prepare_single_proposal(
+                workspace,
+                registry,
+                runner,
+                meta,
+                fill_metadata=fill_metadata,
+                fill_cover=fill_cover,
+                fill_lyrics=fill_lyrics,
+                min_confidence=min_confidence,
+                cancel_event=cancel_event,
+                traces_out=traces_out,
+            )
         )
-        if not has_changes:
-            prop.note = "无新增空字段可补齐"
-        prop.checked = has_changes and (prop.confidence >= min_confidence)
-        proposals.append(prop)
 
     return proposals
+
+
+def _apply_proposal_metadata(
+    workspace: Workspace,
+    meta: TrackMeta,
+    prop: BatchTrackProposal,
+    proxy_url: str,
+    summary: dict[str, Any],
+) -> bool:
+    cand = prop.meta_candidate
+    if cand is None:
+        return False
+
+    changed = False
+    # Defensively re-check emptiness so non-empty fields are never overwritten
+    for f in prop.meta_fields_to_fill:
+        if f not in _FILL_EMPTY_META_FIELDS:
+            continue
+        if _is_empty_val(getattr(meta, f)) and not _is_empty_val(getattr(cand, f)):
+            val = getattr(cand, f)
+            setattr(meta, f, list(val) if isinstance(val, list) else val)
+            changed = True
+
+    if prop.fill_cover and not meta.cover_hash and cand.cover_url:
+        try:
+            img = download_cover_bytes(cand.cover_url, headers=cand.cover_headers, proxy_url=proxy_url)
+            meta.cover_hash = workspace.store_cover(img)
+            summary["covers"] += 1
+            changed = True
+        except Exception as exc:
+            summary["errors"].append({"track_id": prop.track_id, "error": f"Cover download failed: {exc}"})
+
+    if changed and cand.source_id and cand.id:
+        meta.external_ids[cand.source_id] = cand.id
+    return changed
+
+
+def _apply_single_proposal(
+    workspace: Workspace,
+    prop: BatchTrackProposal,
+    proxy_url: str,
+    summary: dict[str, Any],
+) -> None:
+    meta = workspace.load_track_meta(prop.track_id)
+    changed = _apply_proposal_metadata(workspace, meta, prop, proxy_url, summary)
+    if changed:
+        workspace.save_track_meta(meta)
+
+    if prop.lyrics_doc and prop.lyrics_doc.lines:
+        existing_lyrics = workspace.load_lyrics(prop.track_id)
+        if not existing_lyrics.lines:
+            workspace.save_lyrics(prop.track_id, prop.lyrics_doc)
+            summary["lyrics"] += 1
+            changed = True
+
+    if changed:
+        summary["updated"] += 1
 
 
 def apply_batch_proposals(
@@ -836,48 +971,7 @@ def apply_batch_proposals(
         if progress_cb:
             progress_cb(idx + 1, total, prop.title)
         try:
-            meta = workspace.load_track_meta(prop.track_id)
-            changed = False
-
-            if prop.meta_candidate is not None:
-                cand = prop.meta_candidate
-                # Defensively re-check emptiness so non-empty fields are never overwritten
-                for f in prop.meta_fields_to_fill:
-                    if f not in _FILL_EMPTY_META_FIELDS:
-                        continue
-                    if _is_empty_val(getattr(meta, f)) and not _is_empty_val(getattr(cand, f)):
-                        val = getattr(cand, f)
-                        setattr(meta, f, list(val) if isinstance(val, list) else val)
-                        changed = True
-
-                if prop.fill_cover and not meta.cover_hash and cand.cover_url:
-                    try:
-                        img = download_cover_bytes(
-                            cand.cover_url, headers=cand.cover_headers, proxy_url=proxy_url
-                        )
-                        meta.cover_hash = workspace.store_cover(img)
-                        summary["covers"] += 1
-                        changed = True
-                    except Exception as exc:
-                        summary["errors"].append(
-                            {"track_id": prop.track_id, "error": f"Cover download failed: {exc}"}
-                        )
-
-                if changed and cand.source_id and cand.id:
-                    meta.external_ids[cand.source_id] = cand.id
-
-            if changed:
-                workspace.save_track_meta(meta)
-
-            if prop.lyrics_doc and prop.lyrics_doc.lines:
-                existing_lyrics = workspace.load_lyrics(prop.track_id)
-                if not existing_lyrics.lines:
-                    workspace.save_lyrics(prop.track_id, prop.lyrics_doc)
-                    summary["lyrics"] += 1
-                    changed = True
-
-            if changed:
-                summary["updated"] += 1
+            _apply_single_proposal(workspace, prop, proxy_url, summary)
         except Exception as exc:
             summary["errors"].append({"track_id": prop.track_id, "error": str(exc)})
 
