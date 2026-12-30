@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -168,10 +169,17 @@ def _id3_multi_text(tags: ID3, *keys: str) -> list[str]:
     return []
 
 
-def _id3_first_frame_by_prefix(tags: ID3, prefix: str) -> Any:
+def _id3_first_frame_by_prefix(
+    tags: ID3,
+    prefix: str,
+    predicate: Callable[[Any], bool] | None = None,
+) -> Any:
     for key in tags:
-        if key.startswith(prefix):
-            return tags[key]
+        if not key.startswith(prefix):
+            continue
+        frame = tags[key]
+        if predicate is None or predicate(frame):
+            return frame
     return None
 
 
@@ -367,14 +375,16 @@ class MP3FormatHandler:
         if tdrc := _id3_first_text(tags, "TDRC"):
             raw.year = tdrc[:4]
 
-        comm = _id3_first_frame_by_prefix(tags, "COMM")
-        if comm is not None and getattr(comm, "text", None):
+        comm = _id3_first_frame_by_prefix(
+            tags, "COMM", lambda f: bool(getattr(f, "text", None)) and bool(str(f.text[0]).strip())
+        )
+        if comm is not None:
             raw.comment = str(comm.text[0]).strip()
-        apic = _id3_first_frame_by_prefix(tags, "APIC")
+        apic = _id3_first_frame_by_prefix(tags, "APIC", lambda f: bool(getattr(f, "data", b"")))
         if apic is not None:
-            raw.cover_bytes = bytes(getattr(apic, "data", b""))
-        uslt = _id3_first_frame_by_prefix(tags, "USLT")
-        if uslt is not None and getattr(uslt, "text", ""):
+            raw.cover_bytes = bytes(apic.data)
+        uslt = _id3_first_frame_by_prefix(tags, "USLT", lambda f: bool(str(getattr(f, "text", "")).strip()))
+        if uslt is not None:
             raw.embedded_lyrics = str(uslt.text)
         return raw
 

@@ -5,11 +5,12 @@ from pathlib import Path
 
 import pytest
 from mutagen.flac import FLAC
-from mutagen.id3 import ID3
+from mutagen.id3 import APIC, COMM, ID3, USLT
 from mutagen.mp3 import MP3
 
 from music_vault.audio.exporter import export_track
 from music_vault.audio.ffmpeg_tools import measure_loudness_ebur128, resolve_ffmpeg
+from music_vault.audio.formats import MP3FormatHandler
 from music_vault.audio.loudness import (
     REPLAYGAIN_STANDARD_LUFS,
     compute_linear_bake_plan,
@@ -412,3 +413,23 @@ def test_export_ruby_mode_template_and_uslt_lang(tmp_path: Path):
     assert res4["status"] == "retagged"
     assert mp3_path.with_suffix(".lrc").is_file()
     assert not ttml_path.exists()
+
+
+def test_mp3_read_metadata_skips_empty_comm_uslt_apic_frames(tmp_path: Path):
+    ffmpeg_exe = resolve_ffmpeg()
+    mp3_path = tmp_path / "multi_frames.mp3"
+    _gen_sine(ffmpeg_exe, mp3_path, dur=1.0)
+
+    tags = ID3()
+    tags.add(COMM(encoding=3, lang="eng", desc="iTunPGAP", text=[""]))
+    tags.add(COMM(encoding=3, lang="eng", desc="note", text=["Actual comment"]))
+    tags.add(USLT(encoding=3, lang="eng", desc="empty", text="   "))
+    tags.add(USLT(encoding=3, lang="jpn", desc="lyrics", text="[00:01.00]Hello"))
+    tags.add(APIC(encoding=3, mime="image/png", type=3, desc="empty", data=b""))
+    tags.add(APIC(encoding=3, mime="image/png", type=3, desc="real", data=b"\x89PNG\r\n\x1a\n1234"))
+    tags.save(str(mp3_path), v2_version=4)
+
+    raw = MP3FormatHandler().read_metadata(mp3_path)
+    assert raw.comment == "Actual comment"
+    assert raw.embedded_lyrics == "[00:01.00]Hello"
+    assert raw.cover_bytes == b"\x89PNG\r\n\x1a\n1234"
