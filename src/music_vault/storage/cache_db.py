@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from collections.abc import Generator
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -28,12 +30,14 @@ class LocalCacheDB:
         self.db_path = db_path
         self._init_schema()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path))
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL;")
-        conn.execute("PRAGMA foreign_keys=ON;")
-        return conn
+    @contextmanager
+    def _connect(self) -> Generator[sqlite3.Connection, None, None]:
+        # SQLite's context manager completes the transaction but leaves the file open.
+        with closing(sqlite3.connect(str(self.db_path))) as conn, conn:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA foreign_keys=ON;")
+            yield conn
 
     def _init_schema(self) -> None:
         with self._connect() as conn:

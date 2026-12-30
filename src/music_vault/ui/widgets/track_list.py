@@ -143,12 +143,12 @@ class TrackListPanel(QWidget):
         )
         self.empty_icon.setPixmap(make_pixmap("folder_plus", color="#6d8cff", size=28))
 
-        self.empty_title = QLabel("还没有添加本地目录")
+        self.empty_title = QLabel("从一个音乐文件夹开始")
         self.empty_title.setStyleSheet("font-size: 17px; font-weight: 700; color: #e8ecf5;")
         self.empty_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         self.empty_desc = QLabel(
-            "添加一个或多个本地/网络音乐文件夹作为只读目录，\n即可开始浏览、编辑元数据与歌词并导出。"
+            "添加后自动扫描 MP3 和 FLAC，原始音频保持只读。\n选曲后在右侧编辑标签和歌词，再导出到独立目录。"
         )
         self.empty_desc.setStyleSheet("color: #8b95ad; font-size: 13px; line-height: 1.5;")
         self.empty_desc.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -241,9 +241,9 @@ class TrackListPanel(QWidget):
         if not rows:
             if not has_sources:
                 self.empty_icon.setPixmap(make_pixmap("folder_plus", color="#6d8cff", size=28))
-                self.empty_title.setText("还没有添加本地目录")
+                self.empty_title.setText("从一个音乐文件夹开始")
                 self.empty_desc.setText(
-                    "添加一个或多个本地/网络音乐文件夹作为只读目录，\n即可开始浏览、编辑元数据与歌词并导出。"
+                    "添加后自动扫描 MP3 和 FLAC，原始音频保持只读。\n选曲后在右侧编辑标签和歌词，再导出到独立目录。"
                 )
                 self.empty_btn.setVisible(True)
             else:

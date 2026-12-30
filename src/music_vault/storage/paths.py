@@ -9,6 +9,8 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from .fs_utils import atomic_write_text
+
 
 def get_default_workspace_dir() -> Path:
     """Return default OS user-data directory for the music-vault workspace."""
@@ -73,4 +75,4 @@ def load_app_settings() -> AppSettings:
 
 def save_app_settings(settings: AppSettings) -> None:
     p = _settings_path()
-    p.write_text(settings.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    atomic_write_text(p, settings.model_dump_json(indent=2) + "\n")

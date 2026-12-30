@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QPoint, QSize, Qt, QUrl
-from PySide6.QtGui import QCloseEvent, QDesktopServices, QKeySequence, QShortcut
+from PySide6.QtGui import QCloseEvent, QDesktopServices, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -37,7 +37,7 @@ from .dialogs.scrape_dialog import ScrapeDialog
 from .dialogs.settings_dialog import SettingsDialog
 from .dialogs.source_dialog import SourceDialog
 from .dialogs.source_manager_dialog import SourceManagerDialog
-from .icons import make_icon, make_pixmap
+from .icons import asset_path, make_icon, make_pixmap
 from .widgets.inspector import TrackInspector
 from .widgets.track_list import TrackListPanel
 from .workers import WorkerThread
@@ -46,7 +46,7 @@ from .workers import WorkerThread
 class MainWindow(QMainWindow):
     def __init__(self, initial_workspace: Path | None = None) -> None:
         super().__init__()
-        self.setWindowTitle("music-vault")
+        self.setWindowTitle("Music Vault")
         self.resize(1420, 860)
 
         self.app_settings: AppSettings = load_app_settings()
@@ -89,11 +89,10 @@ class MainWindow(QMainWindow):
         logo_lbl = QLabel()
         logo_lbl.setFixedSize(26, 26)
         logo_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        logo_lbl.setStyleSheet("background-color: #203159; border: 1px solid #35508f; border-radius: 7px;")
-        logo_lbl.setPixmap(make_pixmap("music_note", color="#7da2ff", size=14))
+        logo_lbl.setPixmap(QIcon(asset_path("vault.svg")).pixmap(26, 26))
         title_col = QVBoxLayout()
         title_col.setSpacing(0)
-        title_lbl = QLabel("music-vault")
+        title_lbl = QLabel("Music Vault")
         title_lbl.setObjectName("appTitle")
         self.ws_subtitle = QLabel("")
         self.ws_subtitle.setObjectName("mutedText")
@@ -830,13 +829,24 @@ class MainWindow(QMainWindow):
 
     # ---- Settings ----
     def _on_open_settings(self) -> None:
+        if self._workers:
+            QMessageBox.information(self, "后台任务进行中", "请等扫描或导出完成后再修改设置。")
+            return
         dlg = SettingsDialog(self.workspace, self.app_settings, parent=self)
         if dlg.exec() and dlg.workspace_changed is not None:
             if not self.inspector.confirm_discard_if_dirty():
                 return
-            self.app_settings.workspace_dir = str(dlg.workspace_changed)
-            save_app_settings(self.app_settings)
-            self.workspace = Workspace(dlg.workspace_changed, cache_db=self.cache_db)
+            try:
+                new_workspace = Workspace(dlg.workspace_changed, cache_db=self.cache_db)
+                new_workspace.load_config()
+                self.cache_db.sync_workspace(new_workspace)
+                settings = dlg.pending.model_copy(update={"workspace_dir": str(new_workspace.root)})
+                save_app_settings(settings)
+            except (OSError, ValueError) as exc:
+                QMessageBox.warning(self, "无法切换工作区", f"当前工作区已保留。\n{exc}")
+                return
+            self.app_settings = settings
+            self.workspace = new_workspace
             self._active_source_id = None
             self._active_view = "all"
             self.inspector.clear()

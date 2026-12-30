@@ -77,7 +77,9 @@ def test_cover_card_state():
     card.close()
 
 
-def test_ui_empty_scan_edit_and_dialogs(tmp_path: Path):
+def test_ui_empty_scan_edit_and_dialogs(tmp_path: Path, monkeypatch):
+    for key in ("APPDATA", "LOCALAPPDATA", "XDG_CACHE_HOME", "XDG_DATA_HOME", "HOME"):
+        monkeypatch.setenv(key, str(tmp_path / "profile"))
     app = QApplication.instance() or QApplication([])
     apply_theme(app)
     ws_dir = tmp_path / "ws"
