@@ -35,6 +35,7 @@ from ...sources.registry import SourceRegistry
 from ...sources.runner import SourceRunner
 from ...storage.paths import AppSettings
 from ...storage.workspace import Workspace
+from ..diagnostics import record_errors
 from ..icons import make_icon
 from ..workers import WorkerThread
 
@@ -294,6 +295,11 @@ class BatchScrapeDialog(QDialog):
             for err in summary.get("errors") or []:
                 self._notes.append(f"{err.get('track_id', '')}: {err.get('error', '')}")
             if summary.get("errors"):
+                record_errors(
+                    "batch_scrape",
+                    [(str(e.get("track_id", "")), str(e.get("error", ""))) for e in summary["errors"]],
+                    summary=f"errors={len(summary['errors'])}",
+                )
                 self._refresh_log_view()
             self.batch_applied.emit()
             self.status_lbl.setText(

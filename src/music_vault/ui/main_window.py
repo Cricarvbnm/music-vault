@@ -31,6 +31,7 @@ from ..storage.cache_db import LocalCacheDB
 from ..storage.paths import AppSettings, load_app_settings, save_app_settings
 from ..storage.scanner import scan_all_sources, scan_source
 from ..storage.workspace import Workspace
+from .diagnostics import record_errors
 from .dialogs.batch_scrape_dialog import BatchScrapeDialog
 from .dialogs.export_dialog import ExportProfilesDialog, ExportRunDialog
 from .dialogs.scrape_dialog import ScrapeDialog
@@ -687,6 +688,12 @@ class MainWindow(QMainWindow):
 
         def _done(res: ScanResult) -> None:
             self._sync_and_refresh()
+            if res.errors:
+                record_errors(
+                    "scan",
+                    [(e["file"], e["error"]) for e in res.errors],
+                    summary=f"source={res.source_name} errors={len(res.errors)}",
+                )
             self.statusBar().showMessage(
                 f"扫描完成：新增 {res.added}，重连 {res.relinked}，缺失 {res.missing}，歌词 {res.lyrics_imported}，错误 {len(res.errors)}"
             )
@@ -717,6 +724,13 @@ class MainWindow(QMainWindow):
             relinked = sum(r.relinked for r in results)
             missing = sum(r.missing for r in results)
             errs = sum(len(r.errors) for r in results)
+            for r in results:
+                if r.errors:
+                    record_errors(
+                        "scan",
+                        [(e["file"], e["error"]) for e in r.errors],
+                        summary=f"source={r.source_name} errors={len(r.errors)}",
+                    )
             self.statusBar().showMessage(
                 f"全部扫描完成：新增 {added}，重连 {relinked}，缺失 {missing}，错误 {errs}"
             )
@@ -818,10 +832,17 @@ class MainWindow(QMainWindow):
             cur = self.inspector.current_track_id()
             if cur and cur in track_ids:
                 self.inspector.load_track(self.workspace, cur)
+            errors = summary.get("errors") or []
+            if errors:
+                record_errors(
+                    "export",
+                    [(str(e.get("track_id", "")), str(e.get("error", ""))) for e in errors],
+                    summary=f"profile={profile_id} errors={len(errors)}",
+                )
             QMessageBox.information(
                 self,
                 "导出完成",
-                f"新导出: {summary['exported']}\n仅重打标签: {summary['retagged']}\n跳过未变: {summary['skipped']}\n错误: {len(summary['errors'])}",
+                f"新导出: {summary['exported']}\n仅重打标签: {summary['retagged']}\n跳过未变: {summary['skipped']}\n错误: {len(errors)}",
             )
             self.statusBar().showMessage("导出完成")
 

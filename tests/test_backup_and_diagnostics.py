@@ -57,3 +57,27 @@ def test_log_rotation_records_exception_traceback(tmp_path, monkeypatch):
     assert "boom-details" in text
     assert "test_backup_and_diagnostics.py" in text
     assert (log.parent / "errors.previous.log").is_file()
+
+
+def test_record_errors_writes_and_rotates_and_skips_empty(tmp_path, monkeypatch):
+    monkeypatch.setattr(diagnostics, "get_local_cache_dir", lambda: tmp_path)
+    assert diagnostics.record_errors("scan", []) is None
+    assert not (tmp_path / "logs" / "errors.log").exists()
+
+    log = diagnostics.record_errors(
+        "scan",
+        [("a.flac", "not a valid FLAC file"), ("b.mp3", "can't sync to MPEG frame")],
+        summary="source=Library errors=2",
+    )
+    assert log is not None
+    text = log.read_text(encoding="utf-8")
+    assert "[scan] source=Library errors=2" in text
+    assert "a.flac: not a valid FLAC file" in text
+    assert "b.mp3: can't sync to MPEG frame" in text
+
+    log.write_bytes(b"y" * 262144)
+    diagnostics.record_errors("export", [("trk_1", "ffmpeg failed")], summary="profile=mp3 errors=1")
+    assert (log.parent / "errors.previous.log").is_file()
+    rotated = log.read_text(encoding="utf-8")
+    assert "[export] profile=mp3 errors=1" in rotated
+    assert "trk_1: ffmpeg failed" in rotated
