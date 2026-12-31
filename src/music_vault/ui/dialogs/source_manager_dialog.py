@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ...i18n import t
 from ...sources.models import InstalledSource, SourceExecutionTrace, SourceSettingDef
 from ...sources.registry import SourceRegistry
 from ...sources.runner import SourceRunner
@@ -52,7 +53,7 @@ class SourceManagerDialog(QDialog):
         self._current_source_id: str | None = None
         self._setting_widgets: dict[str, tuple[SourceSettingDef, QWidget]] = {}
 
-        self.setWindowTitle("在线刮削源管理与调试")
+        self.setWindowTitle(t("src_mgr.title"))
         self.resize(980, 660)
 
         layout = QVBoxLayout(self)
@@ -67,7 +68,7 @@ class SourceManagerDialog(QDialog):
 
         footer = QHBoxLayout()
         footer.addStretch(1)
-        close_btn = QPushButton("关闭")
+        close_btn = QPushButton(t("common.close"))
         close_btn.setMinimumWidth(84)
         close_btn.clicked.connect(self.close)
         footer.addWidget(close_btn)
@@ -96,13 +97,13 @@ class SourceManagerDialog(QDialog):
 
         row1 = QHBoxLayout()
         row1.setSpacing(6)
-        self.up_btn = QPushButton(" 上移")
+        self.up_btn = QPushButton(t("src_mgr.move_up"))
         self.up_btn.setIcon(make_icon("chevron_up", "#cbd5e1", 13))
         self.up_btn.clicked.connect(lambda: self._move_selected(-1))
-        self.down_btn = QPushButton(" 下移")
+        self.down_btn = QPushButton(t("src_mgr.move_down"))
         self.down_btn.setIcon(make_icon("chevron_down", "#cbd5e1", 13))
         self.down_btn.clicked.connect(lambda: self._move_selected(1))
-        self.remove_btn = QPushButton("移除")
+        self.remove_btn = QPushButton(t("src_mgr.remove_btn"))
         self.remove_btn.setObjectName("dangerBtn")
         self.remove_btn.clicked.connect(self._on_remove_source)
         row1.addWidget(self.up_btn)
@@ -113,9 +114,9 @@ class SourceManagerDialog(QDialog):
 
         row2 = QHBoxLayout()
         row2.setSpacing(6)
-        link_btn = QPushButton("链接本地目录...")
+        link_btn = QPushButton(t("src_mgr.link_local"))
         link_btn.clicked.connect(lambda: self._on_add_external(link_only=True))
-        import_btn = QPushButton("导入源目录...")
+        import_btn = QPushButton(t("src_mgr.import_dir"))
         import_btn.clicked.connect(lambda: self._on_add_external(link_only=False))
         row2.addWidget(link_btn, 1)
         row2.addWidget(import_btn, 1)
@@ -142,7 +143,7 @@ class SourceManagerDialog(QDialog):
         il.setSpacing(6)
 
         hdr_row = QHBoxLayout()
-        self.detail_title = QLabel("请选择一个数据源")
+        self.detail_title = QLabel(t("src_mgr.select_source_prompt"))
         self.detail_title.setStyleSheet("font-size: 16px; font-weight: 700; color: #f4f7fc;")
         self.detail_origin_pill = QLabel("")
         self.detail_origin_pill.setObjectName("techPill")
@@ -169,7 +170,7 @@ class SourceManagerDialog(QDialog):
         sc_l = QVBoxLayout(self.settings_card)
         sc_l.setContentsMargins(14, 12, 14, 12)
         sc_l.setSpacing(8)
-        sc_hdr = QLabel("源配置项")
+        sc_hdr = QLabel(t("src_mgr.settings_card_title"))
         sc_hdr.setObjectName("cardTitle")
         sc_l.addWidget(sc_hdr)
 
@@ -186,7 +187,7 @@ class SourceManagerDialog(QDialog):
 
         save_row = QHBoxLayout()
         save_row.addStretch(1)
-        self.save_settings_btn = QPushButton(" 保存配置")
+        self.save_settings_btn = QPushButton(t("src_mgr.save_settings_btn"))
         self.save_settings_btn.setObjectName("primaryBtn")
         self.save_settings_btn.setIcon(make_icon("save", "#ffffff", 13))
         self.save_settings_btn.clicked.connect(self._on_save_settings)
@@ -196,7 +197,7 @@ class SourceManagerDialog(QDialog):
 
         splitter.addWidget(right)
         splitter.setSizes([360, 580])
-        self.tabs.addTab(tab, "刮削源管理")
+        self.tabs.addTab(tab, t("src_mgr.tab.manage"))
 
     def _build_debug_tab(self) -> None:
         tab = QWidget()
@@ -215,13 +216,13 @@ class SourceManagerDialog(QDialog):
         self.dbg_source_combo = QComboBox()
         self.dbg_action_combo = QComboBox()
         self.dbg_action_combo.addItems(["searchMetadata", "getMetadataDetail", "searchLyrics", "getLyrics"])
-        self.dbg_run_btn = QPushButton(" 运行测试")
+        self.dbg_run_btn = QPushButton(t("src_mgr.dbg.run_btn"))
         self.dbg_run_btn.setObjectName("primaryBtn")
         self.dbg_run_btn.setIcon(make_icon("sparkles", "#ffffff", 13))
         self.dbg_run_btn.clicked.connect(self._on_run_debug)
-        top_row.addWidget(QLabel("源"))
+        top_row.addWidget(QLabel(t("src_mgr.dbg.source_label")))
         top_row.addWidget(self.dbg_source_combo, 1)
-        top_row.addWidget(QLabel("方法"))
+        top_row.addWidget(QLabel(t("src_mgr.dbg.action_label")))
         top_row.addWidget(self.dbg_action_combo)
         top_row.addWidget(self.dbg_run_btn)
         cl.addLayout(top_row)
@@ -229,31 +230,31 @@ class SourceManagerDialog(QDialog):
         self.dbg_title = QLineEdit()
         self.dbg_artist = QLineEdit()
         self.dbg_album = QLineEdit()
-        self.dbg_title.setPlaceholderText("例如：Unravel")
-        self.dbg_artist.setPlaceholderText("可选")
-        self.dbg_album.setPlaceholderText("可选")
+        self.dbg_title.setPlaceholderText(t("src_mgr.dbg.title_placeholder"))
+        self.dbg_artist.setPlaceholderText(t("scrape.optional_placeholder"))
+        self.dbg_album.setPlaceholderText(t("scrape.optional_placeholder"))
         q_row = QHBoxLayout()
         q_row.setSpacing(8)
-        q_row.addWidget(QLabel("标题"))
+        q_row.addWidget(QLabel(t("panel.field.title")))
         q_row.addWidget(self.dbg_title, 2)
-        q_row.addWidget(QLabel("艺术家"))
+        q_row.addWidget(QLabel(t("panel.field.artists")))
         q_row.addWidget(self.dbg_artist, 2)
-        q_row.addWidget(QLabel("专辑"))
+        q_row.addWidget(QLabel(t("panel.field.album")))
         q_row.addWidget(self.dbg_album, 1)
         cl.addLayout(q_row)
 
-        cust_lbl = QLabel("自定义 JSON payload（可选，用于 getMetadataDetail / getLyrics）")
+        cust_lbl = QLabel(t("src_mgr.dbg.custom_payload_label"))
         cust_lbl.setObjectName("mutedText")
         cl.addWidget(cust_lbl)
         self.dbg_custom_payload = QPlainTextEdit()
         self.dbg_custom_payload.setObjectName("monoEdit")
-        self.dbg_custom_payload.setPlaceholderText('留空则使用上方搜索参数，例如 {"id": "..."}')
+        self.dbg_custom_payload.setPlaceholderText(t("src_mgr.dbg.custom_payload_placeholder"))
         self.dbg_custom_payload.setMaximumHeight(76)
         cl.addWidget(self.dbg_custom_payload)
         layout.addWidget(ctrl_card)
 
         status_row = QHBoxLayout()
-        self.dbg_status = QLabel("就绪")
+        self.dbg_status = QLabel(t("main.status.ready"))
         self.dbg_status.setObjectName("techPill")
         status_row.addWidget(self.dbg_status)
         status_row.addStretch(1)
@@ -264,7 +265,7 @@ class SourceManagerDialog(QDialog):
         res_l = QVBoxLayout(res_wrap)
         res_l.setContentsMargins(0, 0, 0, 4)
         res_l.setSpacing(4)
-        r_lbl = QLabel("返回值 JSON")
+        r_lbl = QLabel(t("src_mgr.dbg.result_json"))
         r_lbl.setObjectName("cardTitle")
         res_l.addWidget(r_lbl)
         self.dbg_result = QPlainTextEdit()
@@ -277,7 +278,7 @@ class SourceManagerDialog(QDialog):
         err_l = QVBoxLayout(err_wrap)
         err_l.setContentsMargins(0, 4, 0, 0)
         err_l.setSpacing(4)
-        e_lbl = QLabel("子进程调试日志 (stderr)")
+        e_lbl = QLabel(t("src_mgr.dbg.stderr_label"))
         e_lbl.setObjectName("cardTitle")
         err_l.addWidget(e_lbl)
         self.dbg_stderr = QPlainTextEdit()
@@ -288,7 +289,7 @@ class SourceManagerDialog(QDialog):
         out_split.setSizes([250, 120])
         layout.addWidget(out_split, 1)
 
-        self.tabs.addTab(tab, "源测试与调试")
+        self.tabs.addTab(tab, t("src_mgr.tab.debug"))
 
     # ---- Source list & settings ----
     def _refresh_sources(self, preserve_id: str | None = None) -> None:
@@ -299,7 +300,11 @@ class SourceManagerDialog(QDialog):
         self.source_list.clear()
         sel_row = -1
         for idx, src in enumerate(sources):
-            origin_tag = "内置" if src.builtin else ("链接" if src.linked else "导入")
+            origin_tag = (
+                t("src_mgr.origin_builtin")
+                if src.builtin
+                else (t("src_mgr.origin_linked") if src.linked else t("src_mgr.origin_imported"))
+            )
             caps = " / ".join(src.manifest.capabilities)
             item = QListWidgetItem(f"{src.manifest.name}  v{src.manifest.version}\n{origin_tag} · {caps}")
             item.setData(Qt.ItemDataRole.UserRole, src.manifest.id)
@@ -325,7 +330,7 @@ class SourceManagerDialog(QDialog):
 
     def _clear_detail(self) -> None:
         self._current_source_id = None
-        self.detail_title.setText("无数据源")
+        self.detail_title.setText(t("src_mgr.no_sources"))
         self.detail_origin_pill.setVisible(False)
         self.detail_meta.setText("")
         self.detail_desc.setText("")
@@ -346,15 +351,25 @@ class SourceManagerDialog(QDialog):
         self._current_source_id = sid
         m = src.manifest
         self.detail_title.setText(f"{m.name}  v{m.version}")
-        origin_tag = "内置源" if src.builtin else ("本地链接" if src.linked else "已导入")
+        origin_tag = (
+            t("src_mgr.origin_builtin_long")
+            if src.builtin
+            else (t("src_mgr.origin_linked_long") if src.linked else t("src_mgr.origin_imported_long"))
+        )
         self.detail_origin_pill.setText(origin_tag)
         self.detail_origin_pill.setVisible(True)
-        mode = "常驻复用" if m.persistent else "单次执行"
+        mode = t("src_mgr.mode_persistent") if m.persistent else t("src_mgr.mode_oneshot")
         cmd_preview = " ".join(m.command)
         self.detail_meta.setText(
-            f"ID: {m.id}  |  作者: {m.author or '—'}  |  模式: {mode}  |  限流: {m.rate_limit_ms}ms\n"
-            f"目录: {src.source_dir}\n"
-            f"命令: {cmd_preview}"
+            t(
+                "src_mgr.meta_summary",
+                source_id=m.id,
+                author=m.author or "—",
+                mode=mode,
+                rate_limit_ms=m.rate_limit_ms,
+                source_dir=src.source_dir,
+                command=cmd_preview,
+            )
         )
         self.detail_desc.setText(m.description or "")
         self.detail_desc.setVisible(bool(m.description))
@@ -404,7 +419,7 @@ class SourceManagerDialog(QDialog):
         effective = self.registry.get_effective_settings(src.manifest.id)
         for sdef in src.manifest.settings:
             widget = self._build_setting_widget(sdef, effective.get(sdef.key, sdef.default))
-            label_text = f"{sdef.label} (敏感项)" if sdef.is_secret else sdef.label
+            label_text = t("src_mgr.secret_label", label=sdef.label) if sdef.is_secret else sdef.label
             self.settings_form.addRow(label_text, widget)
             self._setting_widgets[sdef.key] = (sdef, widget)
         self.save_settings_btn.setEnabled(True)
@@ -423,7 +438,7 @@ class SourceManagerDialog(QDialog):
             elif isinstance(widget, QLineEdit):
                 values[key] = widget.text().strip()
         self.registry.save_source_settings(self._current_source_id, values)
-        QMessageBox.information(self, "已保存", "数据源配置已保存。")
+        QMessageBox.information(self, t("src_mgr.saved_title"), t("src_mgr.saved_body"))
 
     def _on_item_toggled(self, item: QListWidgetItem) -> None:
         sid = item.data(Qt.ItemDataRole.UserRole)
@@ -438,26 +453,33 @@ class SourceManagerDialog(QDialog):
         self._refresh_sources(preserve_id=self._current_source_id)
 
     def _on_add_external(self, link_only: bool) -> None:
-        chosen = QFileDialog.getExistingDirectory(self, "选择包含 source.json 的源目录")
+        chosen = QFileDialog.getExistingDirectory(self, t("src_mgr.pick_source_dir"))
         if not chosen:
             return
         folder = Path(chosen)
         try:
             manifest = self.registry.validate_source_dir(folder)
         except Exception as exc:
-            QMessageBox.warning(self, "清单校验失败", f"无法加载 source.json：\n{exc}")
+            QMessageBox.warning(
+                self,
+                t("src_mgr.manifest_invalid_title"),
+                t("src_mgr.manifest_invalid_body", error=exc),
+            )
             return
 
-        action_label = "链接本地目录" if link_only else "导入源目录副本"
+        action_label = t("src_mgr.action_link") if link_only else t("src_mgr.action_import")
         cmd_str = " ".join(manifest.command)
         ans = QMessageBox.question(
             self,
-            f"确认{action_label}",
-            f"即将添加外部数据源：\n\n"
-            f"名称：{manifest.name} ({manifest.id}) v{manifest.version}\n"
-            f"能力：{', '.join(manifest.capabilities)}\n"
-            f"将执行的命令：{cmd_str}\n\n"
-            f"外部源以独立子进程运行，请确保你信任该目录中的脚本或程序。是否继续？",
+            t("src_mgr.confirm_add_title", action=action_label),
+            t(
+                "src_mgr.confirm_add_body",
+                name=manifest.name,
+                source_id=manifest.id,
+                version=manifest.version,
+                capabilities=", ".join(manifest.capabilities),
+                command=cmd_str,
+            ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )
@@ -466,7 +488,7 @@ class SourceManagerDialog(QDialog):
         try:
             installed = self.registry.import_source_dir(folder, link_only=link_only)
         except Exception as exc:
-            QMessageBox.warning(self, "添加失败", str(exc))
+            QMessageBox.warning(self, t("src_mgr.add_failed_title"), str(exc))
             return
         self._refresh_sources(preserve_id=installed.manifest.id)
 
@@ -477,13 +499,13 @@ class SourceManagerDialog(QDialog):
         if not src or src.builtin:
             return
         msg = (
-            f"确定取消链接外部源「{src.manifest.name}」吗？（原目录不会被删除）"
+            t("src_mgr.unlink_body", name=src.manifest.name)
             if src.linked
-            else f"确定移除已导入源「{src.manifest.name}」及其配置吗？"
+            else t("src_mgr.remove_body", name=src.manifest.name)
         )
         ans = QMessageBox.question(
             self,
-            "移除数据源",
+            t("src_mgr.remove_title"),
             msg,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
@@ -508,10 +530,10 @@ class SourceManagerDialog(QDialog):
             try:
                 payload = json.loads(raw_custom)
                 if not isinstance(payload, dict):
-                    raise ValueError("JSON payload 必须是一个对象 ({...})")
+                    raise ValueError(t("src_mgr.dbg.payload_must_be_object"))
                 return payload
             except Exception as exc:
-                QMessageBox.warning(self, "JSON 格式错误", str(exc))
+                QMessageBox.warning(self, t("src_mgr.dbg.json_error_title"), str(exc))
                 return None
 
         title = self.dbg_title.text().strip()
@@ -534,10 +556,17 @@ class SourceManagerDialog(QDialog):
     def _render_debug_trace(self, worker: WorkerThread, trace: SourceExecutionTrace) -> None:
         self._finish_debug_worker(worker)
         if trace.ok:
-            self._set_dbg_status(f"成功 · {trace.elapsed_ms} ms", "statusOkPill")
+            self._set_dbg_status(t("src_mgr.dbg.ok", elapsed_ms=trace.elapsed_ms), "statusOkPill")
             self.dbg_result.setPlainText(json.dumps(trace.result, ensure_ascii=False, indent=2))
         else:
-            self._set_dbg_status(f"失败 ({trace.error_code}) · {trace.elapsed_ms} ms", "statusErrPill")
+            self._set_dbg_status(
+                t(
+                    "src_mgr.dbg.failed",
+                    code=trace.error_code,
+                    elapsed_ms=trace.elapsed_ms,
+                ),
+                "statusErrPill",
+            )
             self.dbg_result.setPlainText(
                 json.dumps(
                     {"error_code": trace.error_code, "error_message": trace.error_message},
@@ -549,7 +578,7 @@ class SourceManagerDialog(QDialog):
 
     def _render_debug_error(self, worker: WorkerThread, msg: str) -> None:
         self._finish_debug_worker(worker)
-        self._set_dbg_status("执行异常", "statusErrPill")
+        self._set_dbg_status(t("src_mgr.dbg.exception"), "statusErrPill")
         self.dbg_stderr.setPlainText(msg)
 
     def _on_run_debug(self) -> None:
@@ -563,7 +592,7 @@ class SourceManagerDialog(QDialog):
 
         action = self.dbg_action_combo.currentText()
         self.dbg_run_btn.setEnabled(False)
-        self._set_dbg_status(f"正在运行 {sid} -> {action}...", "statusWarnPill")
+        self._set_dbg_status(t("src_mgr.dbg.running", source_id=sid, action=action), "statusWarnPill")
         self.dbg_result.clear()
         self.dbg_stderr.clear()
         settings = self.registry.get_effective_settings(sid)
