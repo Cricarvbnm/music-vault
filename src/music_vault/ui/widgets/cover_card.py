@@ -8,6 +8,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QDragEnterEvent, QDragLeaveEvent, QDropEvent, QMouseEvent, QPixmap
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
+from ...i18n import t
 from ..icons import make_pixmap, rounded_pixmap
 
 _IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
@@ -46,23 +47,23 @@ class CoverCard(QWidget):
         self.preview = _ClickableCoverLabel()
         self.preview.setFixedSize(_COVER_SIZE, _COVER_SIZE)
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview.setToolTip("点击或拖入图片更换封面")
+        self.preview.setToolTip(t("cover.tooltip"))
         self.preview.clicked.connect(self._on_pick)
         layout.addWidget(self.preview, alignment=Qt.AlignmentFlag.AlignHCenter)
 
         btn_row = QHBoxLayout()
         btn_row.setContentsMargins(0, 0, 0, 0)
         btn_row.setSpacing(4)
-        self.pick_btn = QPushButton("更换")
+        self.pick_btn = QPushButton(t("cover.change"))
         self.pick_btn.setObjectName("microBtn")
         self.pick_btn.setFixedHeight(22)
-        self.pick_btn.setToolTip("选择封面图片")
+        self.pick_btn.setToolTip(t("cover.change_tooltip"))
         self.pick_btn.clicked.connect(self._on_pick)
 
-        self.clear_btn = QPushButton("清除")
+        self.clear_btn = QPushButton(t("cover.clear"))
         self.clear_btn.setObjectName("microBtn")
         self.clear_btn.setFixedHeight(22)
-        self.clear_btn.setToolTip("移除封面")
+        self.clear_btn.setToolTip(t("cover.clear_tooltip"))
         self.clear_btn.clicked.connect(lambda: self.cover_changed.emit(None))
 
         btn_row.addWidget(self.pick_btn, 1)
@@ -90,7 +91,8 @@ class CoverCard(QWidget):
                 f"background-color: #151923; border: 1px dashed #354058; border-radius: {_COVER_RADIUS}px;"
             )
 
-    def _show_empty(self, text: str = "拖入或点击") -> None:
+    def _show_empty(self, text: str | None = None) -> None:
+        resolved_text = text if text is not None else t("cover.drop_or_click")
         self._has_cover = False
         self.clear_btn.setEnabled(False)
         self.preview.setPixmap(QPixmap())
@@ -105,14 +107,14 @@ class CoverCard(QWidget):
             self._empty_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self._empty_icon.setPixmap(make_pixmap("upload", color="#687490", size=20))
             self._empty_icon.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            self._empty_lbl = QLabel(text)
+            self._empty_lbl = QLabel(resolved_text)
             self._empty_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self._empty_lbl.setStyleSheet("color: #77839e; font-size: 11px; background: transparent;")
             self._empty_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             inner.addWidget(self._empty_icon)
             inner.addWidget(self._empty_lbl)
         else:
-            self._empty_lbl.setText(text)
+            self._empty_lbl.setText(resolved_text)
             self._empty_icon.setVisible(True)
             self._empty_lbl.setVisible(True)
         self._apply_preview_style(dragging=False, filled=False)
@@ -123,7 +125,7 @@ class CoverCard(QWidget):
             return
         pix = QPixmap()
         if not pix.loadFromData(data):
-            self._show_empty("图片无效")
+            self._show_empty(t("cover.invalid_title"))
             return
         self._has_cover = True
         self.clear_btn.setEnabled(True)
@@ -135,7 +137,9 @@ class CoverCard(QWidget):
         self._apply_preview_style(dragging=False, filled=True)
 
     def _on_pick(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "选择封面图片", "", "Images (*.jpg *.jpeg *.png *.webp)")
+        path, _ = QFileDialog.getOpenFileName(
+            self, t("cover.pick_title"), "", "Images (*.jpg *.jpeg *.png *.webp)"
+        )
         if path:
             self.cover_changed.emit(Path(path).read_bytes())
 

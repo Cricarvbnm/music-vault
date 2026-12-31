@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from ...domain.models import TrackMeta
 from ...domain.utils import format_duration
+from ...i18n import t
 from ...storage.workspace import Workspace
 from ..icons import make_icon, make_pixmap
 from .cover_card import CoverCard
@@ -105,11 +106,11 @@ class TrackInspector(QWidget):
         ph_icon.setStyleSheet("background-color: #212736; border: 1px solid #2d3548; border-radius: 14px;")
         ph_icon.setPixmap(make_pixmap("music_note", color="#687490", size=24))
 
-        ph_title = QLabel("未选择曲目")
+        ph_title = QLabel(t("inspector.empty_title"))
         ph_title.setStyleSheet("font-size: 14px; font-weight: 600; color: #c7d0e3;")
         ph_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        ph_lbl = QLabel("在列表中点击任意曲目\n查看或编辑元数据、歌词与文件信息")
+        ph_lbl = QLabel(t("inspector.empty_body"))
         ph_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         ph_lbl.setObjectName("mutedText")
 
@@ -140,9 +141,9 @@ class TrackInspector(QWidget):
         self.file_tab.export_requested.connect(self._on_export_single)
         self.file_tab.remove_requested.connect(self._on_remove_record)
 
-        self.tabs.addTab(self.metadata_tab, "元数据")
-        self.tabs.addTab(self.lyrics_tab, "歌词与翻译")
-        self.tabs.addTab(self.file_tab, "文件与导出")
+        self.tabs.addTab(self.metadata_tab, t("inspector.tab.metadata"))
+        self.tabs.addTab(self.lyrics_tab, t("inspector.tab.lyrics"))
+        self.tabs.addTab(self.file_tab, t("inspector.tab.file"))
         el.addWidget(self.tabs, 1)
 
         el.addWidget(self._build_footer())
@@ -175,7 +176,7 @@ class TrackInspector(QWidget):
 
         hdr_act_row = QHBoxLayout()
         hdr_act_row.setContentsMargins(0, 4, 0, 0)
-        self.scrape_btn = QPushButton(" 在线刮削")
+        self.scrape_btn = QPushButton(t("inspector.scrape"))
         self.scrape_btn.setIcon(make_icon("sparkles", "#93c5fd", 14))
         self.scrape_btn.setFixedHeight(28)
         self.scrape_btn.clicked.connect(self._on_scrape_metadata)
@@ -197,14 +198,14 @@ class TrackInspector(QWidget):
         fl.setContentsMargins(14, 10, 14, 10)
         fl.setSpacing(8)
 
-        self.dirty_label = QLabel("已同步保存")
+        self.dirty_label = QLabel(t("inspector.saved"))
         self.dirty_label.setObjectName("savedBadge")
-        self.revert_btn = QPushButton("还原")
+        self.revert_btn = QPushButton(t("inspector.revert"))
         self.revert_btn.setIcon(make_icon("rotate_ccw", "#cbd5e1", 13))
         self.revert_btn.setEnabled(False)
         self.revert_btn.clicked.connect(self.revert)
 
-        self.save_btn = QPushButton("保存修改")
+        self.save_btn = QPushButton(t("inspector.save"))
         self.save_btn.setObjectName("primaryBtn")
         self.save_btn.setIcon(make_icon("save", "#ffffff", 13))
         self.save_btn.setEnabled(False)
@@ -251,8 +252,8 @@ class TrackInspector(QWidget):
             return True
         ans = QMessageBox.question(
             self,
-            "未保存的修改",
-            "当前曲目有未保存的修改，是否保存或放弃？",
+            t("inspector.unsaved_title"),
+            t("inspector.unsaved_body"),
             QMessageBox.StandardButton.Save
             | QMessageBox.StandardButton.Discard
             | QMessageBox.StandardButton.Cancel,
@@ -304,7 +305,7 @@ class TrackInspector(QWidget):
             doc = self.lyrics_tab.collect_lyrics(strict=True)
         except ValueError as exc:
             self.lyrics_tab.ruby_col_btn.setChecked(True)
-            QMessageBox.warning(self, "歌词注音校验失败", str(exc))
+            QMessageBox.warning(self, t("inspector.ruby_invalid_title"), str(exc))
             return False
 
         self._workspace.save_track_meta(meta)
@@ -325,10 +326,10 @@ class TrackInspector(QWidget):
     def _set_dirty(self, dirty: bool) -> None:
         self._dirty = dirty
         if dirty:
-            self.dirty_label.setText("● 有未保存修改")
+            self.dirty_label.setText(t("inspector.dirty"))
             self.dirty_label.setObjectName("dirtyBadge")
         else:
-            self.dirty_label.setText("已同步保存")
+            self.dirty_label.setText(t("inspector.saved"))
             self.dirty_label.setObjectName("savedBadge")
         self.dirty_label.style().unpolish(self.dirty_label)
         self.dirty_label.style().polish(self.dirty_label)
@@ -349,7 +350,7 @@ class TrackInspector(QWidget):
 
     def _update_header(self, meta: TrackMeta) -> None:
         self.hdr_title.setText(meta.title)
-        self.hdr_artist.setText(" / ".join(meta.artists) if meta.artists else "未知艺术家")
+        self.hdr_artist.setText(" / ".join(meta.artists) if meta.artists else t("inspector.unknown_artist"))
         self._clear_tech_pills()
         pills: list[tuple[str, str]] = [
             (meta.source.format.upper(), "techPill"),
@@ -360,7 +361,7 @@ class TrackInspector(QWidget):
         if meta.source.bitrate:
             pills.append((f"{int(meta.source.bitrate / 1000)} kbps", "techPill"))
         if meta.source.missing:
-            pills.append(("原件缺失", "statusErrPill"))
+            pills.append((t("inspector.pill.missing"), "statusErrPill"))
         for idx, (txt, obj_name) in enumerate(pills):
             lbl = QLabel(txt)
             lbl.setObjectName(obj_name)
@@ -412,8 +413,8 @@ class TrackInspector(QWidget):
             return
         ans = QMessageBox.question(
             self,
-            "移除工作库记录",
-            f"确定移除「{self._meta.title}」在工作库中的元数据与歌词记录吗？\n\n源目录中的原始音频文件不会被删除。",
+            t("inspector.remove_title"),
+            t("inspector.remove_body", title=self._meta.title),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )

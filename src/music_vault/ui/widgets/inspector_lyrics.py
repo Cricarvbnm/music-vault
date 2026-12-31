@@ -44,6 +44,7 @@ from ...domain.utils import (
     strip_ruby,
     validate_ruby_template,
 )
+from ...i18n import t
 from ..icons import make_icon
 
 _LYRIC_TS_RE = re.compile(r"^\[?(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]?$")
@@ -151,49 +152,49 @@ class LyricsEditorTab(QWidget):
         bar = QHBoxLayout()
         bar.setSpacing(5)
 
-        import_btn = QPushButton(" 导入")
+        import_btn = QPushButton(t("lyrics.import"))
         import_btn.setIcon(make_icon("file_import", "#cbd5e1", 13))
-        import_btn.setToolTip("导入 .lrc 或纯文本歌词文件")
+        import_btn.setToolTip(t("lyrics.import_tooltip"))
         import_btn.clicked.connect(self._on_import_lyrics_file)
 
-        search_lyr_btn = QPushButton(" 搜词")
+        search_lyr_btn = QPushButton(t("lyrics.search"))
         search_lyr_btn.setIcon(make_icon("sparkles", "#93c5fd", 13))
-        search_lyr_btn.setToolTip("在线搜索歌词与翻译")
+        search_lyr_btn.setToolTip(t("lyrics.search_tooltip"))
         search_lyr_btn.clicked.connect(self.scrape_lyrics_requested.emit)
 
         more_btn = QToolButton()
         more_btn.setIcon(make_icon("more_horizontal", "#cbd5e1", 14))
-        more_btn.setToolTip("更多歌词工具")
+        more_btn.setToolTip(t("lyrics.more_tooltip"))
         more_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         more_btn.setFixedSize(28, 28)
         more_menu = QMenu(more_btn)
-        act_paste = more_menu.addAction(make_icon("copy", "#cbd5e1", 13), "粘贴 LRC 文本...")
+        act_paste = more_menu.addAction(make_icon("copy", "#cbd5e1", 13), t("lyrics.paste_lrc"))
         act_paste.triggered.connect(self._on_paste_lrc)
-        act_shift = more_menu.addAction(make_icon("clock", "#cbd5e1", 13), "时间轴整体偏移...")
+        act_shift = more_menu.addAction(make_icon("clock", "#cbd5e1", 13), t("lyrics.shift_offset"))
         act_shift.triggered.connect(self._on_shift_timestamps)
         more_menu.addSeparator()
-        act_clear = more_menu.addAction(make_icon("trash", "#f87171", 13), "清空全部歌词")
+        act_clear = more_menu.addAction(make_icon("trash", "#f87171", 13), t("lyrics.clear_all"))
         act_clear.triggered.connect(self._on_clear_lyrics)
         more_btn.setMenu(more_menu)
         self.lyrics_more_btn = more_btn
 
-        self.ruby_col_btn = QPushButton("注音")
+        self.ruby_col_btn = QPushButton(t("lyrics.ruby_btn"))
         self.ruby_col_btn.setCheckable(True)
         self.ruby_col_btn.setChecked(False)
-        self.ruby_col_btn.setToolTip("显示/隐藏注音列（{漢字|かな}），空行自动预填原文")
+        self.ruby_col_btn.setToolTip(t("lyrics.ruby_tooltip"))
         self.ruby_col_btn.toggled.connect(self._on_ruby_col_toggled)
 
         add_btn = QPushButton()
         add_btn.setObjectName("iconBtn")
         add_btn.setIcon(make_icon("plus", "#cbd5e1", 14))
-        add_btn.setToolTip("添加歌词行")
+        add_btn.setToolTip(t("lyrics.add_row_tooltip"))
         add_btn.setFixedSize(26, 26)
         add_btn.clicked.connect(self.add_lyric_row)
 
         del_btn = QPushButton()
         del_btn.setObjectName("iconBtn")
         del_btn.setIcon(make_icon("trash", "#e88995", 14))
-        del_btn.setToolTip("删除选中行")
+        del_btn.setToolTip(t("lyrics.del_row_tooltip"))
         del_btn.setFixedSize(26, 26)
         del_btn.clicked.connect(self._delete_lyric_row)
 
@@ -210,19 +211,17 @@ class LyricsEditorTab(QWidget):
         lang_bar = QHBoxLayout()
         lang_bar.setSpacing(6)
 
-        doc_lang_lbl = QLabel("原文语言")
+        doc_lang_lbl = QLabel(t("lyrics.doc_lang"))
         doc_lang_lbl.setObjectName("mutedText")
         self.doc_lang_combo = QComboBox()
         self.doc_lang_combo.setEditable(True)
         self.doc_lang_combo.addItems(["", "ja", "zh", "en", "ko"])
         self.doc_lang_combo.setCurrentText("")
         self.doc_lang_combo.setFixedWidth(72)
-        self.doc_lang_combo.setToolTip(
-            "歌词原文 ISO 639 语言代码（如 ja / zh / en），用于 MP3 USLT 与 TTML xml:lang"
-        )
+        self.doc_lang_combo.setToolTip(t("lyrics.doc_lang_tooltip"))
         self.doc_lang_combo.currentTextChanged.connect(self._on_doc_lang_changed)
 
-        lang_lbl = QLabel("译文语言")
+        lang_lbl = QLabel(t("lyrics.trans_lang"))
         lang_lbl.setObjectName("mutedText")
         self.trans_lang_combo = QComboBox()
         self.trans_lang_combo.setEditable(True)
@@ -241,7 +240,14 @@ class LyricsEditorTab(QWidget):
 
     def _build_table(self) -> QTableWidget:
         table = QTableWidget(0, 4)
-        table.setHorizontalHeaderLabels(["时间", "原文", "译文", "注音"])
+        table.setHorizontalHeaderLabels(
+            [
+                t("lyrics.col.time"),
+                t("lyrics.col.original"),
+                t("lyrics.col.translation"),
+                t("lyrics.col.ruby"),
+            ]
+        )
         hdr = table.horizontalHeader()
         hdr.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
@@ -264,7 +270,7 @@ class LyricsEditorTab(QWidget):
 
         ph = QHBoxLayout()
         ph.setSpacing(6)
-        p_lbl = QLabel("歌词预览")
+        p_lbl = QLabel(t("lyrics.preview_title"))
         p_lbl.setObjectName("cardTitle")
 
         self.preview_fmt_combo = QComboBox()
@@ -274,21 +280,21 @@ class LyricsEditorTab(QWidget):
         self.preview_fmt_combo.setFixedWidth(70)
         self.preview_fmt_combo.currentIndexChanged.connect(lambda _i: self.refresh_preview())
 
-        self.preview_trans_chk = QCheckBox("译文")
+        self.preview_trans_chk = QCheckBox(t("lyrics.preview_trans"))
         self.preview_trans_chk.setChecked(True)
         self.preview_trans_chk.toggled.connect(lambda _v: self.refresh_preview())
 
         self.preview_layout_combo = QComboBox()
-        self.preview_layout_combo.addItem("同轴分行", "same_ts")
-        self.preview_layout_combo.addItem("单行拼接", "inline")
+        self.preview_layout_combo.addItem(t("lyrics.layout.same_ts"), "same_ts")
+        self.preview_layout_combo.addItem(t("lyrics.layout.inline"), "inline")
         self.preview_layout_combo.setMinimumWidth(84)
         self.preview_layout_combo.currentIndexChanged.connect(lambda _i: self.refresh_preview())
 
         self.preview_ruby_combo = QComboBox()
-        self.preview_ruby_combo.addItem("无注音", "none")
-        self.preview_ruby_combo.addItem("行内", "inline")
-        self.preview_ruby_combo.addItem("独立假名行", "separate_line")
-        self.preview_ruby_combo.addItem("仅假名", "reading_only")
+        self.preview_ruby_combo.addItem(t("lyrics.ruby.none"), "none")
+        self.preview_ruby_combo.addItem(t("lyrics.ruby.inline"), "inline")
+        self.preview_ruby_combo.addItem(t("lyrics.ruby.separate_line"), "separate_line")
+        self.preview_ruby_combo.addItem(t("lyrics.ruby.reading_only"), "reading_only")
         self.preview_ruby_combo.setMinimumWidth(90)
         self.preview_ruby_combo.currentIndexChanged.connect(lambda _i: self.refresh_preview())
 
@@ -298,7 +304,7 @@ class LyricsEditorTab(QWidget):
             self.preview_ruby_tpl_combo.addItem(tpl_val, tpl_val)
         self.preview_ruby_tpl_combo.setCurrentText(DEFAULT_RUBY_TEMPLATE)
         self.preview_ruby_tpl_combo.setMinimumWidth(120)
-        self.preview_ruby_tpl_combo.setToolTip("行内注音模板，支持 {base} 与 {reading}")
+        self.preview_ruby_tpl_combo.setToolTip(t("lyrics.ruby_tpl_tooltip"))
         self.preview_ruby_tpl_combo.currentTextChanged.connect(lambda _t: self.refresh_preview())
 
         ph.addWidget(p_lbl)
@@ -313,7 +319,7 @@ class LyricsEditorTab(QWidget):
         self.lyrics_preview = QPlainTextEdit()
         self.lyrics_preview.setObjectName("monoEdit")
         self.lyrics_preview.setReadOnly(True)
-        self.lyrics_preview.setPlaceholderText("同步歌词导出预览（LRC / ELRC / TTML）...")
+        self.lyrics_preview.setPlaceholderText(t("lyrics.preview_placeholder"))
         pl.addWidget(self.lyrics_preview, 1)
         return preview_wrap
 
@@ -423,7 +429,7 @@ class LyricsEditorTab(QWidget):
             try:
                 validate_ruby_template(ruby_tpl)
             except ValueError as exc:
-                self.ruby_warn_lbl.setText(f"注音模板无效：{exc}")
+                self.ruby_warn_lbl.setText(t("lyrics.ruby_tpl_invalid", error=exc))
                 self.ruby_warn_lbl.setVisible(True)
                 self.lyrics_preview.setPlainText("")
                 return
@@ -447,7 +453,7 @@ class LyricsEditorTab(QWidget):
 
     def _set_ruby_warning(self, mismatches: list[str]) -> None:
         if mismatches:
-            suffix = f"（共 {len(mismatches)} 行）" if len(mismatches) > 1 else ""
+            suffix = t("lyrics.mismatch_count", count=len(mismatches)) if len(mismatches) > 1 else ""
             self.ruby_warn_lbl.setText(mismatches[0] + suffix)
             self.ruby_warn_lbl.setVisible(True)
         else:
@@ -484,7 +490,9 @@ class LyricsEditorTab(QWidget):
         ruby_raw = (ruby_item.text() if ruby_item else "").strip()
         ruby_val = None if (not ruby_raw or (ruby_raw == txt and not has_ruby_markup(ruby_raw))) else ruby_raw
         if ruby_val is not None and strip_ruby(ruby_val) != txt:
-            mismatches.append(f"第 {row + 1} 行注音底文「{strip_ruby(ruby_val)}」与原文「{txt}」不一致")
+            mismatches.append(
+                t("lyrics.mismatch_line", row=row + 1, ruby_base=strip_ruby(ruby_val), text=txt)
+            )
             if strict:
                 raise ValueError("\n".join(mismatches))
             return LyricLine.model_construct(
@@ -601,7 +609,7 @@ class LyricsEditorTab(QWidget):
             self.lyrics_table.blockSignals(False)
 
     def _on_import_lyrics_file(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "导入歌词文件", "", "Lyrics (*.lrc *.txt)")
+        path, _ = QFileDialog.getOpenFileName(self, t("lyrics.import_title"), "", "Lyrics (*.lrc *.txt)")
         if not path:
             return
         lang = self._active_trans_lang or "zh"
@@ -615,7 +623,7 @@ class LyricsEditorTab(QWidget):
         self._emit_modified()
 
     def _on_paste_lrc(self) -> None:
-        text, ok = QInputDialog.getMultiLineText(self, "粘贴 LRC 文本", "支持标准 [mm:ss.xx] 或纯文本歌词：")
+        text, ok = QInputDialog.getMultiLineText(self, t("lyrics.paste_title"), t("lyrics.paste_prompt"))
         if not ok or not text.strip():
             return
         lang = self._active_trans_lang or "zh"
@@ -627,8 +635,8 @@ class LyricsEditorTab(QWidget):
     def _on_shift_timestamps(self) -> None:
         offset_ms, ok = QInputDialog.getInt(
             self,
-            "时间轴整体偏移",
-            "偏移毫秒数（正数延后，负数提前）：",
+            t("lyrics.shift_title"),
+            t("lyrics.shift_prompt"),
             0,
             -600_000,
             600_000,
@@ -648,8 +656,8 @@ class LyricsEditorTab(QWidget):
             return
         ans = QMessageBox.question(
             self,
-            "清空歌词",
-            "确定清空当前曲目的全部歌词行吗？（点击「保存修改」后生效）",
+            t("lyrics.clear_title"),
+            t("lyrics.clear_body"),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )

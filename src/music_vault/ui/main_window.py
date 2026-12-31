@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 
 from ..audio.exporter import export_tracks
 from ..domain.models import ScanResult
+from ..i18n import t
 from ..sources.registry import SourceRegistry
 from ..storage.cache_db import LocalCacheDB
 from ..storage.paths import AppSettings, load_app_settings, save_app_settings
@@ -105,7 +106,7 @@ class MainWindow(QMainWindow):
         sl.addLayout(brand_row)
         sl.addSpacing(10)
 
-        v_hdr = QLabel("曲库视图")
+        v_hdr = QLabel(t("main.sidebar.library_view"))
         v_hdr.setObjectName("sectionHeader")
         sl.addWidget(v_hdr)
 
@@ -119,18 +120,18 @@ class MainWindow(QMainWindow):
 
         s_hdr_row = QHBoxLayout()
         s_hdr_row.setSpacing(2)
-        s_hdr = QLabel("本地目录")
+        s_hdr = QLabel(t("main.sidebar.local_dirs"))
         s_hdr.setObjectName("sectionHeader")
         self.scan_all_btn = QPushButton()
         self.scan_all_btn.setObjectName("iconBtn")
         self.scan_all_btn.setIcon(make_icon("refresh", "#9aa5be", 14))
-        self.scan_all_btn.setToolTip("扫描全部本地目录")
+        self.scan_all_btn.setToolTip(t("main.sidebar.scan_all_tooltip"))
         self.scan_all_btn.setFixedSize(24, 24)
         self.scan_all_btn.clicked.connect(self._on_scan_all)
         add_src_btn = QPushButton()
         add_src_btn.setObjectName("iconBtn")
         add_src_btn.setIcon(make_icon("plus", "#9aa5be", 14))
-        add_src_btn.setToolTip("添加本地音乐目录")
+        add_src_btn.setToolTip(t("main.sidebar.add_dir_tooltip"))
         add_src_btn.setFixedSize(24, 24)
         add_src_btn.clicked.connect(self._on_add_source)
         s_hdr_row.addWidget(s_hdr)
@@ -139,7 +140,7 @@ class MainWindow(QMainWindow):
         s_hdr_row.addWidget(add_src_btn)
         sl.addLayout(s_hdr_row)
 
-        self.source_empty_lbl = QLabel("尚未添加目录，点击 + 添加")
+        self.source_empty_lbl = QLabel(t("main.sidebar.empty_dirs"))
         self.source_empty_lbl.setStyleSheet("color: #64708a; font-size: 12px; padding: 8px 6px;")
         sl.addWidget(self.source_empty_lbl)
 
@@ -156,21 +157,21 @@ class MainWindow(QMainWindow):
         sl.addWidget(div)
         sl.addSpacing(4)
 
-        t_hdr = QLabel("工具与配置")
+        t_hdr = QLabel(t("main.sidebar.tools_config"))
         t_hdr.setObjectName("sectionHeader")
         sl.addWidget(t_hdr)
 
-        src_mgr_btn = QPushButton("  在线刮削源")
+        src_mgr_btn = QPushButton(t("main.sidebar.sources"))
         src_mgr_btn.setObjectName("ghostBtn")
         src_mgr_btn.setIcon(make_icon("globe", "#9aa5be", 15))
         src_mgr_btn.clicked.connect(self._on_open_source_manager)
 
-        exp_cfg_btn = QPushButton("  导出配置")
+        exp_cfg_btn = QPushButton(t("main.sidebar.export_profiles"))
         exp_cfg_btn.setObjectName("ghostBtn")
         exp_cfg_btn.setIcon(make_icon("sliders", "#9aa5be", 15))
         exp_cfg_btn.clicked.connect(self._on_open_export_profiles)
 
-        settings_btn = QPushButton("  设置")
+        settings_btn = QPushButton(t("main.sidebar.settings"))
         settings_btn.setObjectName("ghostBtn")
         settings_btn.setIcon(make_icon("settings", "#9aa5be", 15))
         settings_btn.clicked.connect(self._on_open_settings)
@@ -190,16 +191,16 @@ class MainWindow(QMainWindow):
 
         top_bar = QHBoxLayout()
         top_bar.setSpacing(8)
-        self.view_heading = QLabel("全部曲目")
+        self.view_heading = QLabel(t("main.filter.all"))
         self.view_heading.setObjectName("pageTitle")
-        self.view_count_pill = QLabel("0 首")
+        self.view_count_pill = QLabel(t("main.track_count", count=0))
         self.view_count_pill.setObjectName("countPill")
         top_bar.addWidget(self.view_heading)
         top_bar.addWidget(self.view_count_pill)
         top_bar.addStretch(1)
 
         self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText("搜索标题 / 艺术家 / 专辑...")
+        self.search_edit.setPlaceholderText(t("main.toolbar.search_placeholder"))
         self.search_edit.setClearButtonEnabled(True)
         self.search_edit.addAction(
             make_icon("search", "#7a86a0", 14),
@@ -210,12 +211,12 @@ class MainWindow(QMainWindow):
         self.search_edit.textChanged.connect(self._refresh_track_list)
         top_bar.addWidget(self.search_edit)
 
-        self.batch_scrape_btn = QPushButton(" 批量刮削")
+        self.batch_scrape_btn = QPushButton(t("main.toolbar.batch_scrape"))
         self.batch_scrape_btn.setIcon(make_icon("sparkles", "#93c5fd", 14))
         self.batch_scrape_btn.clicked.connect(self._on_batch_scrape_click)
         top_bar.addWidget(self.batch_scrape_btn)
 
-        self.export_btn = QPushButton(" 导出")
+        self.export_btn = QPushButton(t("main.toolbar.export"))
         self.export_btn.setObjectName("primaryBtn")
         self.export_btn.setIcon(make_icon("download", "#ffffff", 14))
         self.export_btn.clicked.connect(self._on_export_click)
@@ -265,7 +266,7 @@ class MainWindow(QMainWindow):
         self.progress_bar.setFixedWidth(180)
         self.progress_bar.setVisible(False)
         self.statusBar().addPermanentWidget(self.progress_bar)
-        self.statusBar().showMessage("就绪")
+        self.statusBar().showMessage(t("main.status.ready"))
 
     def _setup_shortcuts(self) -> None:
         sc_find = QShortcut(QKeySequence("Ctrl+F"), self)
@@ -316,8 +317,8 @@ class MainWindow(QMainWindow):
 
         def _err(msg: str) -> None:
             _cleanup()
-            self.statusBar().showMessage("操作失败")
-            QMessageBox.warning(self, "错误", msg)
+            self.statusBar().showMessage(t("main.dialog.action_failed"))
+            QMessageBox.warning(self, t("main.dialog.error"), msg)
 
         worker.progress.connect(_prog)
         worker.finished_ok.connect(_ok)
@@ -345,12 +346,12 @@ class MainWindow(QMainWindow):
         self.view_list.blockSignals(True)
         self.view_list.clear()
         view_defs = [
-            ("all", "全部曲目", "library", counts["all"], False),
-            ("missing_cover", "缺少封面", "image_off", counts["missing_cover"], False),
-            ("missing_lyrics", "缺少歌词", "file_text_off", counts["missing_lyrics"], False),
+            ("all", t("main.filter.all"), "library", counts["all"], False),
+            ("missing_cover", t("main.filter.no_cover"), "image_off", counts["missing_cover"], False),
+            ("missing_lyrics", t("main.filter.no_lyrics"), "file_text_off", counts["missing_lyrics"], False),
             (
                 "missing_source",
-                "原件缺失",
+                t("main.filter.missing"),
                 "alert_triangle",
                 counts["missing_source"],
                 counts["missing_source"] > 0,
@@ -422,7 +423,7 @@ class MainWindow(QMainWindow):
             scan_btn.setObjectName("rowIconBtn")
             scan_btn.setIcon(make_icon("refresh", "#8c97b0", 13))
             scan_btn.setFixedSize(22, 22)
-            scan_btn.setToolTip("扫描此目录")
+            scan_btn.setToolTip(t("main.source.scan_tooltip"))
             scan_btn.setEnabled(not self._scanning)
             scan_btn.clicked.connect(lambda _checked=False, sid=src.id: self._run_scan_source(sid))
             self._source_scan_btns.append(scan_btn)
@@ -431,7 +432,7 @@ class MainWindow(QMainWindow):
             more_btn.setObjectName("rowIconBtn")
             more_btn.setIcon(make_icon("more_horizontal", "#8c97b0", 14))
             more_btn.setFixedSize(22, 22)
-            more_btn.setToolTip("更多操作")
+            more_btn.setToolTip(t("main.source.more_tooltip"))
             more_btn.clicked.connect(
                 lambda _checked=False, sid=src.id, btn=more_btn: self._show_source_menu(
                     sid, btn.mapToGlobal(btn.rect().bottomLeft())
@@ -466,21 +467,21 @@ class MainWindow(QMainWindow):
             preserve_track_id=self.inspector.current_track_id(),
         )
         self._update_heading()
-        self.view_count_pill.setText(f"{len(rows)} 首")
+        self.view_count_pill.setText(t("main.track_count", count=len(rows)))
         self._on_selection_changed(self.track_list.selected_track_ids())
 
     def _update_heading(self) -> None:
         if self._active_source_id:
             src = self.workspace.get_source(self._active_source_id)
-            self.view_heading.setText(src.name if src else "本地目录")
+            self.view_heading.setText(src.name if src else t("main.sidebar.local_dirs"))
             return
         labels = {
-            "all": "全部曲目",
-            "missing_cover": "缺少封面",
-            "missing_lyrics": "缺少歌词",
-            "missing_source": "原件缺失",
+            "all": t("main.filter.all"),
+            "missing_cover": t("main.filter.no_cover"),
+            "missing_lyrics": t("main.filter.no_lyrics"),
+            "missing_source": t("main.filter.missing"),
         }
-        self.view_heading.setText(labels.get(self._active_view, "全部曲目"))
+        self.view_heading.setText(labels.get(self._active_view, t("main.filter.all")))
 
     # ---- Navigation & selection ----
     def _on_view_nav_changed(self, row: int) -> None:
@@ -517,8 +518,8 @@ class MainWindow(QMainWindow):
         self.export_btn.setEnabled(has_any)
 
         if len(ids) > 1:
-            self.batch_scrape_btn.setText(f" 批量刮削 ({len(ids)})")
-            self.export_btn.setText(f" 导出选中 ({len(ids)})")
+            self.batch_scrape_btn.setText(f"{t('main.toolbar.batch_scrape')} ({len(ids)})")
+            self.export_btn.setText(f"{t('track.menu.batch_export', count=len(ids)).removesuffix('...')}")
             if (
                 self.inspector.current_track_id() is not None
                 and not self.inspector.confirm_discard_if_dirty()
@@ -527,11 +528,13 @@ class MainWindow(QMainWindow):
                 return
             self.inspector.show_multi_selection(self.workspace, ids)
         elif len(ids) == 1:
-            self.batch_scrape_btn.setText(" 批量刮削")
-            self.export_btn.setText(" 导出选中 (1)")
+            self.batch_scrape_btn.setText(t("main.toolbar.batch_scrape"))
+            self.export_btn.setText(f"{t('main.toolbar.export')} (1)")
         else:
-            self.batch_scrape_btn.setText(" 批量刮削")
-            self.export_btn.setText(f" 导出列表 ({vis})" if vis else " 导出")
+            self.batch_scrape_btn.setText(t("main.toolbar.batch_scrape"))
+            self.export_btn.setText(
+                f"{t('main.toolbar.export_list')} ({vis})" if vis else t("main.toolbar.export")
+            )
 
     def _on_clear_selection(self) -> None:
         self.track_list.table.clearSelection()
@@ -551,12 +554,12 @@ class MainWindow(QMainWindow):
         self.track_list.invalidate_cover(meta.cover_hash)
         self._refresh_sidebar()
         self._refresh_track_list()
-        self.statusBar().showMessage(f"已保存：{meta.title}")
+        self.statusBar().showMessage(t("main.dialog.saved_prefix", title=meta.title))
 
     def _on_track_removed(self, _track_id: str) -> None:
         self._refresh_sidebar()
         self._refresh_track_list()
-        self.statusBar().showMessage("已从工作库移除记录（原文件未受影响）")
+        self.statusBar().showMessage(t("main.dialog.removed_tracks", count=1))
 
     def _on_open_track_folder(self, track_id: str) -> None:
         try:
@@ -573,8 +576,8 @@ class MainWindow(QMainWindow):
         count = len(track_ids)
         ans = QMessageBox.question(
             self,
-            "移除工作库记录",
-            f"确定移除选中的 {count} 首曲目记录吗？\n\n源目录中的原始音频文件不会被删除。",
+            t("main.dialog.remove_tracks_title"),
+            t("main.dialog.remove_tracks_body", count=count),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )
@@ -587,7 +590,7 @@ class MainWindow(QMainWindow):
             self.inspector.clear()
         self._refresh_sidebar()
         self._refresh_track_list()
-        self.statusBar().showMessage(f"已从工作库移除 {count} 条记录（原文件未受影响）")
+        self.statusBar().showMessage(t("main.dialog.removed_tracks", count=count))
 
     # ---- Source actions ----
     def _on_add_source(self) -> None:
@@ -613,11 +616,11 @@ class MainWindow(QMainWindow):
         if not src:
             return
         menu = QMenu(self)
-        act_scan = menu.addAction(make_icon("refresh", "#cbd5e1", 14), "扫描此目录")
-        act_edit = menu.addAction(make_icon("settings", "#cbd5e1", 14), "编辑目录设置...")
-        act_open = menu.addAction(make_icon("folder_open", "#cbd5e1", 14), "打开所在文件夹")
+        act_scan = menu.addAction(make_icon("refresh", "#cbd5e1", 14), t("main.source.menu.scan"))
+        act_edit = menu.addAction(make_icon("settings", "#cbd5e1", 14), t("main.source.menu.edit"))
+        act_open = menu.addAction(make_icon("folder_open", "#cbd5e1", 14), t("track.menu.open_folder"))
         menu.addSeparator()
-        act_remove = menu.addAction(make_icon("trash", "#f87171", 14), "移除本地目录")
+        act_remove = menu.addAction(make_icon("trash", "#f87171", 14), t("main.source.menu.remove"))
 
         chosen = menu.exec(global_pos)
         if chosen is act_scan:
@@ -654,8 +657,8 @@ class MainWindow(QMainWindow):
             return
         ans = QMessageBox.question(
             self,
-            "移除本地目录",
-            f"确定移除本地目录「{src.name}」吗？\n\n原文件夹和已有元数据/歌词记录不会被删除。",
+            t("main.dialog.remove_source_title"),
+            t("main.dialog.remove_source_body", name=src.name),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )
@@ -679,7 +682,7 @@ class MainWindow(QMainWindow):
 
     def _run_scan_source(self, source_id: str) -> None:
         if self._scanning:
-            self.statusBar().showMessage("已有扫描任务正在进行中，请等待完成")
+            self.statusBar().showMessage(t("main.dialog.scan_busy"))
             return
         self._set_scanning(True)
 
@@ -695,13 +698,20 @@ class MainWindow(QMainWindow):
                     summary=f"source={res.source_name} errors={len(res.errors)}",
                 )
             self.statusBar().showMessage(
-                f"扫描完成：新增 {res.added}，重连 {res.relinked}，缺失 {res.missing}，歌词 {res.lyrics_imported}，错误 {len(res.errors)}"
+                t(
+                    "main.dialog.scan_done",
+                    added=res.added,
+                    relinked=res.relinked,
+                    missing=res.missing,
+                    lyrics=res.lyrics_imported,
+                    errors=len(res.errors),
+                )
             )
 
         self._run_bg(
             _work,
             _done,
-            "正在只读扫描本地目录",
+            t("main.worker.scan_source_readonly"),
             pass_progress=True,
             on_finally=lambda: self._set_scanning(False),
         )
@@ -711,7 +721,7 @@ class MainWindow(QMainWindow):
             self._on_add_source()
             return
         if self._scanning:
-            self.statusBar().showMessage("已有扫描任务正在进行中，请等待完成")
+            self.statusBar().showMessage(t("main.dialog.scan_busy"))
             return
         self._set_scanning(True)
 
@@ -732,13 +742,19 @@ class MainWindow(QMainWindow):
                         summary=f"source={r.source_name} errors={len(r.errors)}",
                     )
             self.statusBar().showMessage(
-                f"全部扫描完成：新增 {added}，重连 {relinked}，缺失 {missing}，错误 {errs}"
+                t(
+                    "main.dialog.scan_all_done",
+                    added=added,
+                    relinked=relinked,
+                    missing=missing,
+                    errors=errs,
+                )
             )
 
         self._run_bg(
             _work,
             _done,
-            "正在扫描全部本地目录",
+            t("main.worker.scan_all"),
             pass_progress=True,
             on_finally=lambda: self._set_scanning(False),
         )
@@ -803,7 +819,7 @@ class MainWindow(QMainWindow):
         if dlg.exec():
             cfg = self.workspace.load_config()
             self.inspector.set_profiles([(p.id, p.name) for p in cfg.export_profiles])
-            self.statusBar().showMessage("已更新导出配置")
+            self.statusBar().showMessage(t("main.dialog.export_profiles_updated"))
 
     def _on_export_click(self) -> None:
         ids = self.track_list.selected_track_ids() or self.track_list.visible_track_ids()
@@ -841,17 +857,23 @@ class MainWindow(QMainWindow):
                 )
             QMessageBox.information(
                 self,
-                "导出完成",
-                f"新导出: {summary['exported']}\n仅重打标签: {summary['retagged']}\n跳过未变: {summary['skipped']}\n错误: {len(errors)}",
+                t("main.dialog.export_done_title"),
+                t(
+                    "main.dialog.export_done_body",
+                    exported=summary["exported"],
+                    retagged=summary["retagged"],
+                    skipped=summary["skipped"],
+                    errors=len(errors),
+                ),
             )
-            self.statusBar().showMessage("导出完成")
+            self.statusBar().showMessage(t("main.dialog.export_done_title"))
 
-        self._run_bg(_work, _done, "正在导出曲目", pass_progress=True)
+        self._run_bg(_work, _done, t("main.worker.export"), pass_progress=True)
 
     # ---- Settings ----
     def _on_open_settings(self) -> None:
         if self._workers:
-            QMessageBox.information(self, "后台任务进行中", "请等扫描或导出完成后再修改设置。")
+            QMessageBox.information(self, t("main.dialog.busy_title"), t("main.dialog.busy_body"))
             return
         dlg = SettingsDialog(self.workspace, self.app_settings, parent=self)
         if dlg.exec() and dlg.workspace_changed is not None:
@@ -864,7 +886,11 @@ class MainWindow(QMainWindow):
                 settings = dlg.pending.model_copy(update={"workspace_dir": str(new_workspace.root)})
                 save_app_settings(settings)
             except (OSError, ValueError) as exc:
-                QMessageBox.warning(self, "无法切换工作区", f"当前工作区已保留。\n{exc}")
+                QMessageBox.warning(
+                    self,
+                    t("main.dialog.switch_ws_failed_title"),
+                    t("main.dialog.switch_ws_failed_body", error=exc),
+                )
                 return
             self.app_settings = settings
             self.workspace = new_workspace
@@ -872,7 +898,7 @@ class MainWindow(QMainWindow):
             self._active_view = "all"
             self.inspector.clear()
             self._sync_and_refresh()
-            self.statusBar().showMessage(f"已切换工作数据目录：{self.workspace.root}")
+            self.statusBar().showMessage(t("main.status.switched_ws", path=self.workspace.root))
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
         if not self.inspector.confirm_discard_if_dirty():

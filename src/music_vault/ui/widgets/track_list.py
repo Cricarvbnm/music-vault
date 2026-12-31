@@ -21,13 +21,17 @@ from PySide6.QtWidgets import (
 )
 
 from ...domain.utils import format_duration
+from ...i18n import t
 from ...storage.workspace import Workspace
 from ..icons import make_icon, make_pixmap, placeholder_cover_pixmap, rounded_pixmap
 
 _BADGE_STYLES: dict[str, tuple[str, str, str]] = {
     "缺失": ("#3b1c22", "#f87171", "#6b2b36"),
+    "Missing": ("#3b1c22", "#f87171", "#6b2b36"),
     "词": ("#163026", "#4ade80", "#22543d"),
+    "Lyr": ("#163026", "#4ade80", "#22543d"),
     "图": ("#162a3f", "#60a5fa", "#25496d"),
+    "Cov": ("#162a3f", "#60a5fa", "#25496d"),
 }
 
 _SORT_KEY_ROLE = Qt.ItemDataRole.UserRole + 1
@@ -143,17 +147,15 @@ class TrackListPanel(QWidget):
         )
         self.empty_icon.setPixmap(make_pixmap("folder_plus", color="#6d8cff", size=28))
 
-        self.empty_title = QLabel("从一个音乐文件夹开始")
+        self.empty_title = QLabel(t("track.empty_title"))
         self.empty_title.setStyleSheet("font-size: 17px; font-weight: 700; color: #e8ecf5;")
         self.empty_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        self.empty_desc = QLabel(
-            "添加后自动扫描 MP3 和 FLAC，原始音频保持只读。\n选曲后在右侧编辑标签和歌词，再导出到独立目录。"
-        )
+        self.empty_desc = QLabel(t("track.empty_body"))
         self.empty_desc.setStyleSheet("color: #8b95ad; font-size: 13px; line-height: 1.5;")
         self.empty_desc.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        self.empty_btn = QPushButton("  添加第一个本地音乐目录")
+        self.empty_btn = QPushButton(t("track.add_first_dir"))
         self.empty_btn.setObjectName("primaryBtn")
         self.empty_btn.setIcon(make_icon("plus", "#ffffff", 15))
         self.empty_btn.setFixedHeight(36)
@@ -169,7 +171,16 @@ class TrackListPanel(QWidget):
 
         # Page 1: Track table with rounded cover thumbnails & badge delegate
         self.table = QTableWidget(0, 6)
-        self.table.setHorizontalHeaderLabels(["", "标题", "艺术家", "专辑", "时长 / 格式", "状态"])
+        self.table.setHorizontalHeaderLabels(
+            [
+                "",
+                t("track.col.title"),
+                t("track.col.artist"),
+                t("track.col.album"),
+                t("track.col.duration_format"),
+                t("track.col.status"),
+            ]
+        )
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -241,15 +252,13 @@ class TrackListPanel(QWidget):
         if not rows:
             if not has_sources:
                 self.empty_icon.setPixmap(make_pixmap("folder_plus", color="#6d8cff", size=28))
-                self.empty_title.setText("从一个音乐文件夹开始")
-                self.empty_desc.setText(
-                    "添加后自动扫描 MP3 和 FLAC，原始音频保持只读。\n选曲后在右侧编辑标签和歌词，再导出到独立目录。"
-                )
+                self.empty_title.setText(t("track.empty_title"))
+                self.empty_desc.setText(t("track.empty_body"))
                 self.empty_btn.setVisible(True)
             else:
                 self.empty_icon.setPixmap(make_pixmap("search", color="#6d7894", size=26))
-                self.empty_title.setText("没有匹配的曲目")
-                self.empty_desc.setText("尝试切换筛选视图、清空搜索关键词，或重新扫描本地目录。")
+                self.empty_title.setText(t("track.no_match_title"))
+                self.empty_desc.setText(t("track.no_match_body"))
                 self.empty_btn.setVisible(False)
             self.stack.setCurrentIndex(0)
             return
@@ -298,11 +307,11 @@ class TrackListPanel(QWidget):
 
             badges: list[str] = []
             if row["is_missing"]:
-                badges.append("缺失")
+                badges.append(t("track.badge.missing"))
             if row["has_lyrics"]:
-                badges.append("词")
+                badges.append(t("track.badge.lyrics"))
             if row["has_cover"]:
-                badges.append("图")
+                badges.append(t("track.badge.cover"))
             status_text = " · ".join(badges) if badges else "—"
             status_item = _SortableItem(status_text)
             status_item.setData(_SORT_KEY_ROLE, (1 if row["is_missing"] else 0, len(badges)))
@@ -372,37 +381,37 @@ class TrackListPanel(QWidget):
         if len(selected) == 1:
             tid = selected[0]
             actions = {
-                menu.addAction(make_icon("sparkles", "#93c5fd", 14), "在线刮削元数据..."): lambda: (
+                menu.addAction(make_icon("sparkles", "#93c5fd", 14), t("track.menu.scrape_meta")): lambda: (
                     self.scrape_metadata_requested.emit(tid)
                 ),
-                menu.addAction(make_icon("file_text_off", "#93c5fd", 14), "在线搜索歌词..."): lambda: (
-                    self.scrape_lyrics_requested.emit(tid)
-                ),
-                menu.addAction(make_icon("download", "#cbd5e1", 14), "导出此曲目..."): lambda: (
+                menu.addAction(
+                    make_icon("file_text_off", "#93c5fd", 14), t("track.menu.search_lyrics")
+                ): lambda: self.scrape_lyrics_requested.emit(tid),
+                menu.addAction(make_icon("download", "#cbd5e1", 14), t("track.menu.export_one")): lambda: (
                     self.export_requested.emit([tid])
                 ),
-                menu.addAction(make_icon("folder_open", "#cbd5e1", 14), "打开所在文件夹"): lambda: (
-                    self.open_folder_requested.emit(tid)
-                ),
+                menu.addAction(
+                    make_icon("folder_open", "#cbd5e1", 14), t("track.menu.open_folder")
+                ): lambda: self.open_folder_requested.emit(tid),
             }
             menu.addSeparator()
-            actions[menu.addAction(make_icon("trash", "#f87171", 14), "从工作库移除记录")] = lambda: (
-                self.remove_tracks_requested.emit([tid])
+            actions[menu.addAction(make_icon("trash", "#f87171", 14), t("track.menu.remove_record"))] = (
+                lambda: self.remove_tracks_requested.emit([tid])
             )
         else:
             cnt = len(selected)
             actions = {
-                menu.addAction(make_icon("sparkles", "#93c5fd", 14), f"批量刮削选中 ({cnt})..."): lambda: (
-                    self.batch_scrape_requested.emit(selected)
-                ),
-                menu.addAction(make_icon("download", "#cbd5e1", 14), f"导出选中 ({cnt})..."): lambda: (
-                    self.export_requested.emit(selected)
-                ),
+                menu.addAction(
+                    make_icon("sparkles", "#93c5fd", 14), t("track.menu.batch_scrape", count=cnt)
+                ): lambda: self.batch_scrape_requested.emit(selected),
+                menu.addAction(
+                    make_icon("download", "#cbd5e1", 14), t("track.menu.batch_export", count=cnt)
+                ): lambda: self.export_requested.emit(selected),
             }
             menu.addSeparator()
-            actions[menu.addAction(make_icon("trash", "#f87171", 14), f"批量从工作库移除 ({cnt})")] = lambda: (
-                self.remove_tracks_requested.emit(selected)
-            )
+            actions[
+                menu.addAction(make_icon("trash", "#f87171", 14), t("track.menu.batch_remove", count=cnt))
+            ] = lambda: self.remove_tracks_requested.emit(selected)
 
         chosen = menu.exec(self.table.viewport().mapToGlobal(pos))
         if chosen is not None and (callback := actions.get(chosen)) is not None:
