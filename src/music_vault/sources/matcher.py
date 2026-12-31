@@ -516,21 +516,25 @@ def download_cover_bytes(
 
 
 # ---- Diff & Safe Application ----
-_FIELD_LABELS = {
-    "title": "标题",
-    "artists": "艺术家",
-    "composers": "作曲",
-    "album": "专辑",
-    "album_artists": "专辑艺术家",
-    "track_number": "曲目号",
-    "track_total": "总曲目数",
-    "disc_number": "碟号",
-    "disc_total": "总碟数",
-    "year": "年份",
-    "genres": "流派",
-    "comment": "备注",
-    "cover": "封面",
-}
+def _field_labels() -> dict[str, str]:
+    from ..i18n import t
+
+    return {
+        "title": t("panel.field.title"),
+        "artists": t("panel.field.artists"),
+        "composers": t("panel.field.composers"),
+        "album": t("panel.field.album"),
+        "album_artists": t("panel.field.album_artists"),
+        "track_number": t("panel.field.track_no"),
+        "track_total": t("matcher.field.track_total"),
+        "disc_number": t("panel.field.disc_no"),
+        "disc_total": t("matcher.field.disc_total"),
+        "year": t("panel.field.year"),
+        "genres": t("panel.field.genres"),
+        "comment": t("panel.field.comment"),
+        "cover": t("matcher.field.cover"),
+    }
+
 
 _FILL_EMPTY_META_FIELDS = (
     "artists",
@@ -593,10 +597,11 @@ def compute_metadata_diff(meta: TrackMeta, candidate: MetadataCandidate) -> list
         cur_disp = _format_val(cur)
         cand_disp = _format_val(cand)
         is_diff = cur_disp != cand_disp
+        labels = _field_labels()
         diffs.append(
             MetadataFieldDiff(
                 field=fname,
-                label=_FIELD_LABELS[fname],
+                label=labels[fname],
                 current_display=cur_disp,
                 candidate_display=cand_disp,
                 is_current_empty=cur_empty,
@@ -611,7 +616,7 @@ def compute_metadata_diff(meta: TrackMeta, candidate: MetadataCandidate) -> list
     diffs.append(
         MetadataFieldDiff(
             field="cover",
-            label=_FIELD_LABELS["cover"],
+            label=labels["cover"],
             current_display="（已有封面）" if meta.cover_hash else "",
             candidate_display=candidate.cover_url or "",
             is_current_empty=cover_empty,
@@ -649,7 +654,8 @@ def apply_metadata_fields(
             if cover_bytes:
                 meta.cover_hash = workspace.store_cover(cover_bytes)
             continue
-        if fname in _FIELD_LABELS and hasattr(candidate, fname) and hasattr(meta, fname):
+        labels = _field_labels()
+        if fname in labels and hasattr(candidate, fname) and hasattr(meta, fname):
             val = getattr(candidate, fname)
             if not _is_empty_val(val):
                 if isinstance(val, list):
@@ -704,9 +710,10 @@ class BatchTrackProposal:
     note: str = ""
 
     def summary_text(self) -> str:
+        labels = _field_labels()
         parts: list[str] = []
         for f in self.meta_fields_to_fill:
-            parts.append(f"+{_FIELD_LABELS.get(f, f)}")
+            parts.append(f"+{labels.get(f, f)}")
         if self.fill_cover:
             parts.append("+封面")
         if self.lyrics_doc and self.lyrics_doc.lines:

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Literal
 
 from ..domain.models import ExportProfile, LoudnessInfo
+from ..i18n import t
 
 REPLAYGAIN_STANDARD_LUFS = -18.0
 DEFAULT_BAKE_TARGET_LUFS = -14.0
@@ -205,33 +206,64 @@ def describe_export_behavior(profile: ExportProfile) -> ExportBehaviorSummary:
 
     if profile.loudness == "replaygain" and abs(profile.target_lufs - REPLAYGAIN_STANDARD_LUFS) > 1e-6:
         warnings.append(
-            f"提示：绝大多数播放器会忽略 REPLAYGAIN_REFERENCE_LOUDNESS 并默认按 {REPLAYGAIN_STANDARD_LUFS:.0f} LUFS 解析增益，"
-            f"改为 {profile.target_lufs:.1f} LUFS 可能无效或导致与其他曲库音量不一致。"
+            t(
+                "loudness.warn.replaygain_ref",
+                std_lufs=f"{REPLAYGAIN_STANDARD_LUFS:.0f}",
+                target_lufs=f"{profile.target_lufs:.1f}",
+            )
         )
     if profile.format == "original" and profile.loudness == "bake":
-        warnings.append("提示：烘焙响度必须重编码，若源文件本身是 MP3，会产生二次有损压缩。")
+        warnings.append(t("loudness.warn.bake_reencode"))
     if profile.loudness == "bake" and profile.format == "mp3-v0" and profile.true_peak_db > -1.0:
-        warnings.append("提示：MP3 编码可能带来帧间真峰值过冲，建议防削波余量设为 -1.5 dBTP 或更低。")
+        warnings.append(t("loudness.warn.mp3_overshoot"))
 
     if profile.loudness == "bake":
         will_reencode: Literal["never", "conditional", "always"] = "always"
-        bake_desc = "纯线性防爆音调整" if profile.bake_mode == "linear" else "两遍 loudnorm 动态压限"
-        fmt_desc = (
-            "原格式" if profile.format == "original" else ("MP3 V0" if profile.format == "mp3-v0" else "FLAC")
+        bake_desc = (
+            t("loudness.bake.linear") if profile.bake_mode == "linear" else t("loudness.bake.loudnorm")
         )
-        sr_desc = "跟随原采样率" if profile.sample_rate is None else f"{profile.sample_rate / 1000:g} kHz"
-        summary = f"将按 {fmt_desc}（{sr_desc}）重编码并执行{bake_desc}至 {profile.target_lufs:.1f} LUFS（峰值上限 {profile.true_peak_db:.1f} dBTP），不写入 ReplayGain 标签。"
+        fmt_desc = (
+            t("loudness.fmt.original")
+            if profile.format == "original"
+            else (t("loudness.fmt.mp3_v0") if profile.format == "mp3-v0" else t("loudness.fmt.flac"))
+        )
+        sr_desc = (
+            t("loudness.sr.source")
+            if profile.sample_rate is None
+            else t("loudness.sr.fixed", khz=f"{profile.sample_rate / 1000:g}")
+        )
+        summary = t(
+            "loudness.summary.bake",
+            fmt=fmt_desc,
+            sr=sr_desc,
+            bake=bake_desc,
+            target_lufs=f"{profile.target_lufs:.1f}",
+            true_peak=f"{profile.true_peak_db:.1f}",
+        )
         return ExportBehaviorSummary(will_reencode=will_reencode, summary=summary, warnings=warnings)
 
     if profile.format == "original":
         will_reencode = "never"
-        loud_desc = "仅写入 ReplayGain 2.0 无损标签" if profile.loudness == "replaygain" else "不处理响度"
-        summary = f"不重编码音频，直接复制原音频流并写入元数据（{loud_desc}）。"
+        loud_desc = (
+            t("loudness.loud.replaygain_only")
+            if profile.loudness == "replaygain"
+            else t("loudness.loud.none")
+        )
+        summary = t("loudness.summary.copy_only", loud=loud_desc)
         return ExportBehaviorSummary(will_reencode=will_reencode, summary=summary, warnings=warnings)
 
     will_reencode = "conditional"
-    fmt_desc = "MP3 V0" if profile.format == "mp3-v0" else "FLAC"
-    loud_desc = "并写入 ReplayGain 2.0 无损标签" if profile.loudness == "replaygain" else ""
-    sr_desc = "跟随原采样率" if profile.sample_rate is None else f"固定 {profile.sample_rate / 1000:g} kHz"
-    summary = f"源文件已是目标格式且采样率匹配时直接复制流（不重编码）；否则转码为 {fmt_desc}（{sr_desc}）{loud_desc}。"
+    fmt_desc = t("loudness.fmt.mp3_v0") if profile.format == "mp3-v0" else t("loudness.fmt.flac")
+    loud_desc = t("loudness.loud.with_replaygain") if profile.loudness == "replaygain" else ""
+    sr_desc = (
+        t("loudness.sr.source")
+        if profile.sample_rate is None
+        else t("loudness.sr.fixed_prefix", khz=f"{profile.sample_rate / 1000:g}")
+    )
+    summary = t(
+        "loudness.summary.conditional",
+        fmt=fmt_desc,
+        sr=sr_desc,
+        loud=loud_desc,
+    )
     return ExportBehaviorSummary(will_reencode=will_reencode, summary=summary, warnings=warnings)

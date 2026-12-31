@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..domain.models import ExportProfile, LoudnessInfo
+from ..i18n import t
 from .loudness import (
     REPLAYGAIN_STANDARD_LUFS,
     LinearBakePlan,
@@ -48,10 +49,7 @@ def resolve_ffmpeg(configured_path: str | None = None) -> str:
     found = shutil.which(command)
     if found:
         return found
-    raise RuntimeError(
-        "FFmpeg not found. 请在设置中指定 FFmpeg 可执行文件，或将其加入 PATH 后重启。"
-        "无需转码时可选择原格式并关闭响度处理。"
-    )
+    raise RuntimeError(t("ffmpeg.not_found"))
 
 
 def _run_ffmpeg(cmd: list[str]) -> subprocess.CompletedProcess[str]:
