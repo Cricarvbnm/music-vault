@@ -7,7 +7,7 @@
 
 整理本地 MP3 和 FLAC 曲库，在独立工作区编辑标签、封面和多语歌词，并按不同播放器需求导出响度标准化副本；原始音频文件始终保持只读。
 
-![Music Vault 桌面界面示例](docs/desktop.png)
+![Music Vault 桌面界面示例](docs/desktop.zh-CN.png)
 
 ## 核心特性
 
