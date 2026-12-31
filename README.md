@@ -19,7 +19,7 @@ Organize local MP3 and FLAC libraries, edit tags, cover art, and synced multi-la
 
 ## Quick Start
 
-Requires Git, [`uv`](https://docs.astral.sh/uv/), and Python 3.12 or 3.13. The desktop interface is currently in Simplified Chinese.
+Requires Git, [`uv`](https://docs.astral.sh/uv/), and Python 3.12 or 3.13. The desktop interface supports English and Simplified Chinese (follows system language by default; switchable in **Settings**).
 
 ```bash
 git clone https://github.com/Cricarvbnm/music-vault.git
@@ -28,9 +28,9 @@ uv sync --locked --no-dev
 uv run --no-dev music-vault gui
 ```
 
-1. Click **+** next to **本地目录** to add a music folder and scan it.
+1. Click **+** next to **Local Folders** to add a music folder and scan it.
 2. Select a track to edit metadata, cover art, or timed lyrics, or query online sources (batch scraping only fills empty fields).
-3. Open **导出配置**, choose an output folder separate from your originals, and configure format, loudness, and lyrics options.
+3. Open **Export Profiles**, choose an output folder separate from your originals, and configure format, loudness, and lyrics options.
 4. Export a single track to verify playback, then batch export.
 
 ## Optional FFmpeg

@@ -19,7 +19,7 @@
 
 ## 快速开始
 
-需要 Git、[`uv`](https://docs.astral.sh/uv/) 以及 Python 3.12 或 3.13。
+需要 Git、[`uv`](https://docs.astral.sh/uv/) 以及 Python 3.12 或 3.13。桌面界面支持简体中文与英文（默认跟随系统语言，可在 **设置** 中切换）。
 
 ```bash
 git clone https://github.com/Cricarvbnm/music-vault.git
