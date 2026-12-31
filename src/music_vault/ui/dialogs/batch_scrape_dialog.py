@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ...i18n import t
 from ...sources.matcher import (
     BatchTrackProposal,
     apply_batch_proposals,
@@ -63,7 +64,7 @@ class BatchScrapeDialog(QDialog):
         self._traces: list[SourceExecutionTrace] = []
         self._notes: list[str] = []
 
-        self.setWindowTitle(f"安全批量刮削（仅补齐空字段） - {len(track_ids)} 首曲目")
+        self.setWindowTitle(t("batch_scrape.title", count=len(track_ids)))
         self.resize(920, 600)
 
         layout = QVBoxLayout(self)
@@ -75,7 +76,7 @@ class BatchScrapeDialog(QDialog):
         banner.setObjectName("infoBanner")
         bl = QHBoxLayout(banner)
         bl.setContentsMargins(12, 8, 12, 8)
-        tip = QLabel("安全模式：仅补齐曲目中当前为空的字段、缺失封面与缺失歌词；已有值强制锁定不覆盖。")
+        tip = QLabel(t("batch_scrape.safe_banner"))
         tip.setStyleSheet("color: #9bb8ff; font-size: 12px;")
         bl.addWidget(tip)
         layout.addWidget(banner)
@@ -86,17 +87,17 @@ class BatchScrapeDialog(QDialog):
         opts = QHBoxLayout(opts_card)
         opts.setContentsMargins(14, 10, 14, 10)
         opts.setSpacing(14)
-        self.chk_meta = QCheckBox("补齐元数据空字段")
+        self.chk_meta = QCheckBox(t("batch_scrape.fill_meta"))
         self.chk_meta.setChecked(True)
-        self.chk_cover = QCheckBox("补齐缺失封面")
+        self.chk_cover = QCheckBox(t("batch_scrape.fill_cover"))
         self.chk_cover.setChecked(True)
-        self.chk_lyrics = QCheckBox("补齐缺失歌词")
+        self.chk_lyrics = QCheckBox(t("batch_scrape.fill_lyrics"))
         self.chk_lyrics.setChecked(True)
         opts.addWidget(self.chk_meta)
         opts.addWidget(self.chk_cover)
         opts.addWidget(self.chk_lyrics)
         opts.addStretch(1)
-        conf_lbl = QLabel("置信度阈值")
+        conf_lbl = QLabel(t("batch_scrape.confidence_label"))
         conf_lbl.setObjectName("mutedText")
         opts.addWidget(conf_lbl)
         self.conf_spin = QSpinBox()
@@ -105,11 +106,11 @@ class BatchScrapeDialog(QDialog):
         self.conf_spin.setSuffix("%")
         self.conf_spin.setMinimumWidth(74)
         opts.addWidget(self.conf_spin)
-        self.start_btn = QPushButton(" 开始匹配")
+        self.start_btn = QPushButton(t("batch_scrape.start_match"))
         self.start_btn.setObjectName("primaryBtn")
         self.start_btn.setIcon(make_icon("sparkles", "#ffffff", 13))
         self.start_btn.clicked.connect(self._on_start_match)
-        self.cancel_btn = QPushButton("取消")
+        self.cancel_btn = QPushButton(t("common.cancel"))
         self.cancel_btn.setEnabled(False)
         self.cancel_btn.clicked.connect(self._cancel.set)
         opts.addWidget(self.start_btn)
@@ -120,9 +121,9 @@ class BatchScrapeDialog(QDialog):
         self.progress_bar.setRange(0, max(1, len(self.track_ids)))
         self.progress_bar.setValue(0)
         status_row = QHBoxLayout()
-        self.status_lbl = QLabel("就绪")
+        self.status_lbl = QLabel(t("main.status.ready"))
         self.status_lbl.setObjectName("mutedText")
-        self.log_btn = QPushButton("执行日志")
+        self.log_btn = QPushButton(t("batch_scrape.log_btn"))
         self.log_btn.clicked.connect(lambda: self.log_view.setVisible(not self.log_view.isVisible()))
         status_row.addWidget(self.status_lbl, 1)
         status_row.addWidget(self.log_btn)
@@ -130,7 +131,15 @@ class BatchScrapeDialog(QDialog):
         layout.addLayout(status_row)
 
         self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["选择", "曲目", "匹配来源", "置信度", "拟补齐内容（仅空字段）"])
+        self.table.setHorizontalHeaderLabels(
+            [
+                t("batch_scrape.col.select"),
+                t("batch_scrape.col.track"),
+                t("batch_scrape.col.source"),
+                t("batch_scrape.col.confidence"),
+                t("batch_scrape.col.summary"),
+            ]
+        )
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(34)
         self.table.setAlternatingRowColors(True)
@@ -148,7 +157,7 @@ class BatchScrapeDialog(QDialog):
         self.log_view.setObjectName("monoEdit")
         self.log_view.setReadOnly(True)
         self.log_view.setMaximumHeight(130)
-        self.log_view.setPlaceholderText("执行日志与源错误详情...")
+        self.log_view.setPlaceholderText(t("batch_scrape.log_placeholder"))
         self.log_view.setVisible(False)
         layout.addWidget(self.log_view)
 
@@ -156,9 +165,9 @@ class BatchScrapeDialog(QDialog):
         bottom = QHBoxLayout()
         bottom.setSpacing(8)
         bottom.addStretch(1)
-        close_btn = QPushButton("关闭")
+        close_btn = QPushButton(t("common.close"))
         close_btn.clicked.connect(self.close)
-        self.apply_btn = QPushButton(" 应用已勾选变更")
+        self.apply_btn = QPushButton(t("batch_scrape.apply_btn"))
         self.apply_btn.setObjectName("primaryBtn")
         self.apply_btn.setIcon(make_icon("check", "#ffffff", 13))
         self.apply_btn.setEnabled(False)
@@ -172,10 +181,10 @@ class BatchScrapeDialog(QDialog):
         err_cnt = sum(1 for t in self._traces if not t.ok)
         if err_cnt > 0:
             self.log_btn.setObjectName("warnBtn")
-            self.log_btn.setText(f"查看日志 ({err_cnt} 错误)")
+            self.log_btn.setText(t("batch_scrape.log_errors", count=err_cnt))
         else:
             self.log_btn.setObjectName("")
-            self.log_btn.setText("执行日志")
+            self.log_btn.setText(t("batch_scrape.log_btn"))
         self.log_btn.style().unpolish(self.log_btn)
         self.log_btn.style().polish(self.log_btn)
 
@@ -187,7 +196,7 @@ class BatchScrapeDialog(QDialog):
         self.table.setRowCount(0)
         self.progress_bar.setRange(0, max(1, len(self.track_ids)))
         self.progress_bar.setValue(0)
-        self.status_lbl.setText("正在后台匹配...")
+        self.status_lbl.setText(t("batch_scrape.matching_bg"))
 
         fill_meta = self.chk_meta.isChecked()
         fill_cover = self.chk_cover.isChecked()
@@ -217,7 +226,7 @@ class BatchScrapeDialog(QDialog):
         def _prog(cur: int, tot: int, msg: str) -> None:
             self.progress_bar.setRange(0, max(1, tot))
             self.progress_bar.setValue(cur)
-            self.status_lbl.setText(f"匹配中 ({cur}/{tot})：{msg}")
+            self.status_lbl.setText(t("batch_scrape.matching_progress", cur=cur, tot=tot, msg=msg))
 
         def _ok(res) -> None:
             proposals, traces = res
@@ -231,7 +240,7 @@ class BatchScrapeDialog(QDialog):
             self._refresh_log_view()
             self._populate_table(min_conf)
             checked_cnt = sum(1 for p in proposals if p.checked)
-            self.status_lbl.setText(f"匹配完成：共 {len(proposals)} 首，默认勾选 {checked_cnt} 首")
+            self.status_lbl.setText(t("batch_scrape.match_done", total=len(proposals), checked=checked_cnt))
             self.apply_btn.setEnabled(bool(proposals))
 
         def _err(msg: str) -> None:
@@ -239,8 +248,8 @@ class BatchScrapeDialog(QDialog):
                 self._workers.remove(w)
             self.start_btn.setEnabled(True)
             self.cancel_btn.setEnabled(False)
-            self.status_lbl.setText("匹配出错")
-            QMessageBox.warning(self, "匹配失败", msg)
+            self.status_lbl.setText(t("batch_scrape.match_error_status"))
+            QMessageBox.warning(self, t("batch_scrape.match_error_title"), msg)
 
         w.progress.connect(_prog)
         w.finished_ok.connect(_ok)
@@ -273,10 +282,10 @@ class BatchScrapeDialog(QDialog):
             p.checked = bool(item and item.checkState() == Qt.CheckState.Checked)
         selected_cnt = sum(1 for p in self._proposals if p.checked)
         if selected_cnt == 0:
-            QMessageBox.information(self, "提示", "没有勾选任何变更。")
+            QMessageBox.information(self, t("common.info"), t("batch_scrape.none_selected"))
             return
         self.apply_btn.setEnabled(False)
-        self.status_lbl.setText(f"正在应用 {selected_cnt} 首变更...")
+        self.status_lbl.setText(t("batch_scrape.applying", count=selected_cnt))
 
         def _work(prog: Any):
             return apply_batch_proposals(
@@ -303,16 +312,22 @@ class BatchScrapeDialog(QDialog):
                 self._refresh_log_view()
             self.batch_applied.emit()
             self.status_lbl.setText(
-                f"完成：更新 {summary['updated']} 首，封面 {summary['covers']} 张，歌词 {summary['lyrics']} 首，错误 {len(summary['errors'])}"
+                t(
+                    "batch_scrape.apply_done_summary",
+                    updated=summary["updated"],
+                    covers=summary["covers"],
+                    lyrics=summary["lyrics"],
+                    errors=len(summary["errors"]),
+                )
             )
-            QMessageBox.information(self, "批量补齐完成", self.status_lbl.text())
+            QMessageBox.information(self, t("batch_scrape.apply_done_title"), self.status_lbl.text())
             self.accept()
 
         def _err(msg: str) -> None:
             if w in self._workers:
                 self._workers.remove(w)
             self.apply_btn.setEnabled(True)
-            QMessageBox.warning(self, "应用失败", msg)
+            QMessageBox.warning(self, t("batch_scrape.apply_error_title"), msg)
 
         w.finished_ok.connect(_ok)
         w.failed.connect(_err)

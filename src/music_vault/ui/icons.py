@@ -10,6 +10,8 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QDialogButtonBox
 
+from ..i18n import t
+
 # Minimalist 24x24 stroke icons (round caps/joins, stroke-width 1.8)
 _ICON_PATHS: dict[str, str] = {
     "library": (
@@ -216,16 +218,16 @@ def placeholder_cover_pixmap(size: int = 38, radius: int = 6) -> QPixmap:
 
 def localize_button_box(
     box: QDialogButtonBox,
-    ok_text: str = "确定",
-    cancel_text: str = "取消",
+    ok_text: str | None = None,
+    cancel_text: str | None = None,
     ok_primary: bool = True,
 ) -> None:
     """Translate standard QDialogButtonBox buttons to Chinese and style the primary action."""
     for std_btn, label, is_primary in (
-        (QDialogButtonBox.StandardButton.Ok, ok_text, ok_primary),
-        (QDialogButtonBox.StandardButton.Save, ok_text, ok_primary),
-        (QDialogButtonBox.StandardButton.Cancel, cancel_text, False),
-        (QDialogButtonBox.StandardButton.Close, "关闭", False),
+        (QDialogButtonBox.StandardButton.Ok, ok_text or t("common.ok"), ok_primary),
+        (QDialogButtonBox.StandardButton.Save, ok_text or t("common.save"), ok_primary),
+        (QDialogButtonBox.StandardButton.Cancel, cancel_text or t("common.cancel"), False),
+        (QDialogButtonBox.StandardButton.Close, t("common.close"), False),
     ):
         btn = box.button(std_btn)
         if btn is not None:
