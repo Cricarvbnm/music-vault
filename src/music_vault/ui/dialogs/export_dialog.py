@@ -40,6 +40,7 @@ from ...domain.models import (
     TrackSourceRef,
 )
 from ...domain.utils import DEFAULT_RUBY_TEMPLATE, RUBY_TEMPLATE_PRESETS, generate_id, validate_ruby_template
+from ...i18n import t
 from ...storage.workspace import Workspace
 from ..icons import localize_button_box, make_icon
 
@@ -60,59 +61,78 @@ _SAMPLE_META = TrackMeta(
     ),
 )
 
-_FORMAT_OPTIONS = [
-    ("保持原格式", "original"),
-    ("MP3 V0（推荐兼容）", "mp3-v0"),
-    ("FLAC 无损", "flac"),
-]
 
-_LOUDNESS_OPTIONS = [
-    ("无损音量标签 · ReplayGain（推荐）", "replaygain"),
-    ("直接调整音量 · 烘焙进音频", "bake"),
-    ("关闭（保持原音量）", "none"),
-]
+def _format_options() -> list[tuple[str, str]]:
+    return [
+        (t("export.fmt.original"), "original"),
+        (t("export.fmt.mp3_v0"), "mp3-v0"),
+        (t("export.fmt.flac"), "flac"),
+    ]
 
-_BAKE_MODE_OPTIONS = [
-    ("纯线性防爆音（推荐，保护动态）", "linear"),
-    ("允许动态压限（两遍 loudnorm）", "loudnorm"),
-]
 
-_SAMPLE_RATE_OPTIONS: list[tuple[str, int | None]] = [
-    ("跟随源文件（推荐）", None),
-    ("44.1 kHz（CD / 通用兼容）", 44100),
-    ("48.0 kHz（影音标准）", 48000),
-]
+def _loudness_options() -> list[tuple[str, str]]:
+    return [
+        (t("export.loud.replaygain"), "replaygain"),
+        (t("export.loud.bake"), "bake"),
+        (t("export.loud.none"), "none"),
+    ]
 
-_LUFS_PRESETS: list[tuple[str, float, str]] = [
-    ("-18", -18.0, "ReplayGain 2.0 行业标准"),
-    ("-16", -16.0, "较柔和便携/播客响度"),
-    ("-14", -14.0, "主流流媒体/车载推荐响度"),
-]
 
-_LYRICS_MODE_OPTIONS = [
-    ("内嵌到音频标签", "embed"),
-    ("外置 .lrc 文件", "sidecar"),
-    ("内嵌 + 外置", "both"),
-    ("不导出歌词", "none"),
-]
+def _bake_mode_options() -> list[tuple[str, str]]:
+    return [
+        (t("export.bake.linear"), "linear"),
+        (t("export.bake.loudnorm"), "loudnorm"),
+    ]
 
-_LYRICS_FORMAT_OPTIONS = [
-    ("标准 LRC（行级同步）", "lrc"),
-    ("增强 ELRC（逐字时间轴）", "elrc"),
-    ("TTML（上标注音 / 逐字）", "ttml"),
-]
 
-_LYRICS_LAYOUT_OPTIONS = [
-    ("同时间戳分行（主流/SPL）", "same_ts"),
-    ("单行拼接（ / 分隔）", "inline"),
-]
+def _sample_rate_options() -> list[tuple[str, int | None]]:
+    return [
+        (t("export.sr.source"), None),
+        (t("export.sr.44100"), 44100),
+        (t("export.sr.48000"), 48000),
+    ]
 
-_LYRICS_RUBY_MODE_OPTIONS = [
-    ("关闭", "none"),
-    ("行内注音（自定义模板 / TTML Ruby）", "inline"),
-    ("独立假名行", "separate_line"),
-    ("仅假名", "reading_only"),
-]
+
+def _lufs_presets() -> list[tuple[str, float, str]]:
+    return [
+        ("-18", -18.0, t("export.lufs.preset.18")),
+        ("-16", -16.0, t("export.lufs.preset.16")),
+        ("-14", -14.0, t("export.lufs.preset.14")),
+    ]
+
+
+def _lyrics_mode_options() -> list[tuple[str, str]]:
+    return [
+        (t("export.lyr_mode.embed"), "embed"),
+        (t("export.lyr_mode.sidecar"), "sidecar"),
+        (t("export.lyr_mode.both"), "both"),
+        (t("export.lyr_mode.none"), "none"),
+    ]
+
+
+def _lyrics_format_options() -> list[tuple[str, str]]:
+    return [
+        (t("export.lyr_fmt.lrc"), "lrc"),
+        (t("export.lyr_fmt.elrc"), "elrc"),
+        (t("export.lyr_fmt.ttml"), "ttml"),
+    ]
+
+
+def _lyrics_layout_options() -> list[tuple[str, str]]:
+    return [
+        (t("export.lyr_layout.same_ts"), "same_ts"),
+        (t("export.lyr_layout.inline"), "inline"),
+    ]
+
+
+def _lyrics_ruby_mode_options() -> list[tuple[str, str]]:
+    return [
+        (t("export.ruby.none"), "none"),
+        (t("export.ruby.inline"), "inline"),
+        (t("export.ruby.separate_line"), "separate_line"),
+        (t("export.ruby.reading_only"), "reading_only"),
+    ]
+
 
 _SAMPLE_LYRICS = LyricsDocument(
     lang="ja",
@@ -150,7 +170,7 @@ class ExportProfilesDialog(QDialog):
         super().__init__(parent)
         self.workspace = workspace
         self.cfg = workspace.load_config()
-        self.setWindowTitle("导出配置 (Export Profiles)")
+        self.setWindowTitle(t("export.profiles.title"))
         self.resize(740, 800)
 
         outer = QVBoxLayout(self)
@@ -160,16 +180,16 @@ class ExportProfilesDialog(QDialog):
         # Profile selector bar
         top = QHBoxLayout()
         top.setSpacing(8)
-        top.addWidget(QLabel("当前配置"))
+        top.addWidget(QLabel(t("export.profiles.current")))
         self.combo = QComboBox()
         for p in self.cfg.export_profiles:
             self.combo.addItem(p.name, p.id)
         self.combo.currentIndexChanged.connect(self._load_selected)
         top.addWidget(self.combo, 1)
-        new_btn = QPushButton(" 新建")
+        new_btn = QPushButton(t("export.profiles.new"))
         new_btn.setIcon(make_icon("plus", "#cbd5e1", 13))
         new_btn.clicked.connect(self._on_new)
-        del_btn = QPushButton("删除")
+        del_btn = QPushButton(t("export.profiles.delete"))
         del_btn.setObjectName("dangerGhostBtn")
         del_btn.clicked.connect(self._on_delete)
         top.addWidget(new_btn)
@@ -185,47 +205,45 @@ class ExportProfilesDialog(QDialog):
         bl.setSpacing(12)
 
         # Group 1: 基础与路径
-        c1, f1 = self._make_section("基础与路径")
+        c1, f1 = self._make_section(t("export.sec.paths"))
         self.name_edit = QLineEdit()
 
         out_row = QHBoxLayout()
         out_row.setSpacing(6)
         self.out_dir_edit = QLineEdit()
-        self.out_dir_edit.setPlaceholderText("留空默认输出到 <workspace>/exports/<profile_id>")
-        out_btn = QPushButton("浏览...")
+        self.out_dir_edit.setPlaceholderText(t("export.out_dir_placeholder"))
+        out_btn = QPushButton(t("common.browse"))
         out_btn.clicked.connect(self._browse_out_dir)
         out_row.addWidget(self.out_dir_edit, 1)
         out_row.addWidget(out_btn)
 
         self.tpl_edit = QLineEdit()
-        self.tpl_edit.setPlaceholderText(
-            "变量: {source} {title} {artists} {album_artist} {album} {track_number} {year}"
-        )
+        self.tpl_edit.setPlaceholderText(t("export.tpl_placeholder"))
         self.tpl_edit.textChanged.connect(self._update_preview)
         self.preview_lbl = QLabel("")
         self.preview_lbl.setObjectName("monoText")
         self.preview_lbl.setWordWrap(True)
 
-        f1.addRow("配置名称", self.name_edit)
-        f1.addRow("输出根目录", out_row)
-        f1.addRow("路径模板", self.tpl_edit)
-        f1.addRow("路径预览", self.preview_lbl)
+        f1.addRow(t("export.field.name"), self.name_edit)
+        f1.addRow(t("export.field.out_dir"), out_row)
+        f1.addRow(t("export.field.path_tpl"), self.tpl_edit)
+        f1.addRow(t("export.field.path_preview"), self.preview_lbl)
         bl.addWidget(c1)
 
         # Group 2: 音频与响度
-        c2, f2 = self._make_section("音频与响度")
+        c2, f2 = self._make_section(t("export.sec.audio"))
         self._audio_form = f2
 
         self.fmt_combo = QComboBox()
-        _fill_combo(self.fmt_combo, _FORMAT_OPTIONS)
+        _fill_combo(self.fmt_combo, _format_options())
         self.fmt_combo.currentIndexChanged.connect(self._on_strategy_changed)
 
         self.loud_combo = QComboBox()
-        _fill_combo(self.loud_combo, _LOUDNESS_OPTIONS)
+        _fill_combo(self.loud_combo, _loudness_options())
         self.loud_combo.currentIndexChanged.connect(self._on_strategy_changed)
 
         self.bake_mode_combo = QComboBox()
-        _fill_combo(self.bake_mode_combo, _BAKE_MODE_OPTIONS)
+        _fill_combo(self.bake_mode_combo, _bake_mode_options())
         self.bake_mode_combo.currentIndexChanged.connect(self._on_strategy_changed)
 
         self.lufs_row_widget = QWidget()
@@ -239,7 +257,7 @@ class ExportProfilesDialog(QDialog):
         self.lufs_spin.valueChanged.connect(self._on_strategy_changed)
         lufs_row.addWidget(self.lufs_spin, 1)
         self._lufs_preset_btns: list[QPushButton] = []
-        for label, val, tip in _LUFS_PRESETS:
+        for label, val, tip in _lufs_presets():
             btn = QPushButton(label)
             btn.setObjectName("microBtn")
             btn.setToolTip(tip)
@@ -254,7 +272,7 @@ class ExportProfilesDialog(QDialog):
         self.tp_spin.valueChanged.connect(self._on_strategy_changed)
 
         self.sr_combo = QComboBox()
-        _fill_combo(self.sr_combo, _SAMPLE_RATE_OPTIONS)
+        _fill_combo(self.sr_combo, _sample_rate_options())
         self.sr_combo.currentIndexChanged.connect(self._on_strategy_changed)
 
         self.loud_warn_lbl = QLabel("")
@@ -266,32 +284,32 @@ class ExportProfilesDialog(QDialog):
         self.behavior_lbl.setObjectName("behaviorBanner")
         self.behavior_lbl.setWordWrap(True)
 
-        self.inc_comp_chk = QCheckBox("将作曲同时写入 ARTIST 标签以方便播放器搜索")
+        self.inc_comp_chk = QCheckBox(t("export.inc_composers"))
 
-        f2.addRow("输出格式", self.fmt_combo)
-        f2.addRow("响度统一", self.loud_combo)
-        f2.addRow("烘焙方式", self.bake_mode_combo)
-        f2.addRow("目标响度", self.lufs_row_widget)
-        f2.addRow("防削波余量", self.tp_spin)
-        f2.addRow("输出采样率", self.sr_combo)
+        f2.addRow(t("export.field.format"), self.fmt_combo)
+        f2.addRow(t("export.field.loudness"), self.loud_combo)
+        f2.addRow(t("export.field.bake_mode"), self.bake_mode_combo)
+        f2.addRow(t("export.field.target_lufs"), self.lufs_row_widget)
+        f2.addRow(t("export.field.true_peak"), self.tp_spin)
+        f2.addRow(t("export.field.sample_rate"), self.sr_combo)
         f2.addRow("", self.loud_warn_lbl)
         f2.addRow("", self.behavior_lbl)
-        f2.addRow("多作者兜底", self.inc_comp_chk)
+        f2.addRow(t("export.field.multi_artist_fallback"), self.inc_comp_chk)
         bl.addWidget(c2)
 
         # Group 3: 歌词导出
-        c3, f3 = self._make_section("歌词导出")
+        c3, f3 = self._make_section(t("export.sec.lyrics"))
         self._lyrics_form = f3
         self.lyr_mode_combo = QComboBox()
-        _fill_combo(self.lyr_mode_combo, _LYRICS_MODE_OPTIONS)
+        _fill_combo(self.lyr_mode_combo, _lyrics_mode_options())
         self.lyr_mode_combo.currentIndexChanged.connect(self._on_strategy_changed)
 
         self.lyr_format_combo = QComboBox()
-        _fill_combo(self.lyr_format_combo, _LYRICS_FORMAT_OPTIONS)
+        _fill_combo(self.lyr_format_combo, _lyrics_format_options())
         self.lyr_format_combo.currentIndexChanged.connect(self._on_strategy_changed)
 
         self.lyr_ruby_mode_combo = QComboBox()
-        _fill_combo(self.lyr_ruby_mode_combo, _LYRICS_RUBY_MODE_OPTIONS)
+        _fill_combo(self.lyr_ruby_mode_combo, _lyrics_ruby_mode_options())
         self.lyr_ruby_mode_combo.currentIndexChanged.connect(self._on_strategy_changed)
 
         self.lyr_ruby_tpl_combo = QComboBox()
@@ -304,16 +322,16 @@ class ExportProfilesDialog(QDialog):
         self.lyr_ruby_tpl_combo.setCurrentText(DEFAULT_RUBY_TEMPLATE)
         self.lyr_ruby_tpl_combo.currentTextChanged.connect(self._on_strategy_changed)
 
-        self.lyr_trans_chk = QCheckBox("导出译文")
+        self.lyr_trans_chk = QCheckBox(t("export.export_translation"))
         self.lyr_trans_chk.setChecked(True)
         self.lyr_trans_chk.toggled.connect(self._on_strategy_changed)
 
         self.lyr_lang_edit = QLineEdit()
-        self.lyr_lang_edit.setPlaceholderText("留空自动选择首个可用译文语言，例如 zh / en")
+        self.lyr_lang_edit.setPlaceholderText(t("export.lyr_lang_placeholder"))
         self.lyr_lang_edit.textChanged.connect(self._on_strategy_changed)
 
         self.lyr_layout_combo = QComboBox()
-        _fill_combo(self.lyr_layout_combo, _LYRICS_LAYOUT_OPTIONS)
+        _fill_combo(self.lyr_layout_combo, _lyrics_layout_options())
         self.lyr_layout_combo.currentIndexChanged.connect(self._on_strategy_changed)
 
         self.lyr_preview_lbl = QLabel("")
@@ -321,14 +339,14 @@ class ExportProfilesDialog(QDialog):
         self.lyr_preview_lbl.setTextFormat(Qt.TextFormat.PlainText)
         self.lyr_preview_lbl.setWordWrap(True)
 
-        f3.addRow("歌词输出", self.lyr_mode_combo)
-        f3.addRow("歌词格式", self.lyr_format_combo)
-        f3.addRow("假名注音", self.lyr_ruby_mode_combo)
-        f3.addRow("注音模板", self.lyr_ruby_tpl_combo)
-        f3.addRow("译文选项", self.lyr_trans_chk)
-        f3.addRow("首选译文语言", self.lyr_lang_edit)
-        f3.addRow("多层排版", self.lyr_layout_combo)
-        f3.addRow("格式预览", self.lyr_preview_lbl)
+        f3.addRow(t("export.field.lyr_mode"), self.lyr_mode_combo)
+        f3.addRow(t("export.field.lyr_format"), self.lyr_format_combo)
+        f3.addRow(t("export.field.ruby_mode"), self.lyr_ruby_mode_combo)
+        f3.addRow(t("export.field.ruby_tpl"), self.lyr_ruby_tpl_combo)
+        f3.addRow(t("export.field.trans_opt"), self.lyr_trans_chk)
+        f3.addRow(t("export.field.lyr_lang"), self.lyr_lang_edit)
+        f3.addRow(t("export.field.lyr_layout"), self.lyr_layout_combo)
+        f3.addRow(t("export.field.format_preview"), self.lyr_preview_lbl)
         bl.addWidget(c3)
         bl.addStretch(1)
 
@@ -336,7 +354,7 @@ class ExportProfilesDialog(QDialog):
         outer.addWidget(scroll, 1)
 
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
-        localize_button_box(btns, ok_text="保存配置", cancel_text="取消")
+        localize_button_box(btns, ok_text=t("export.save_profiles"), cancel_text=t("common.cancel"))
         btns.accepted.connect(self._on_save)
         btns.rejected.connect(self.reject)
         outer.addWidget(btns)
@@ -396,9 +414,9 @@ class ExportProfilesDialog(QDialog):
     def _set_sample_rate_combo(self, sample_rate: int | None) -> None:
         self.sr_combo.blockSignals(True)
         try:
-            _fill_combo(self.sr_combo, _SAMPLE_RATE_OPTIONS)
+            _fill_combo(self.sr_combo, _sample_rate_options())
             if sample_rate is not None and self.sr_combo.findData(sample_rate) < 0:
-                self.sr_combo.addItem(f"{sample_rate / 1000:g} kHz（自定义）", sample_rate)
+                self.sr_combo.addItem(t("export.sr.custom", khz=f"{sample_rate / 1000:g}"), sample_rate)
             _select_combo_data(self.sr_combo, sample_rate)
         finally:
             self.sr_combo.blockSignals(False)
@@ -443,7 +461,7 @@ class ExportProfilesDialog(QDialog):
         self._lyrics_form.setRowVisible(self.lyr_layout_combo, has_lyr and not is_ttml)
 
         if not has_lyr:
-            self.lyr_preview_lbl.setText("不导出歌词")
+            self.lyr_preview_lbl.setText(t("export.lyr_mode.none"))
         else:
             ruby_tpl_val = self.lyr_ruby_tpl_combo.currentText().strip() or DEFAULT_RUBY_TEMPLATE
             try:
@@ -461,7 +479,7 @@ class ExportProfilesDialog(QDialog):
                 )
                 self.lyr_preview_lbl.setText(preview_text)
             except ValueError as exc:
-                self.lyr_preview_lbl.setText(f"注音模板无效: {exc}")
+                self.lyr_preview_lbl.setText(t("lyrics.ruby_tpl_invalid", error=exc))
 
         try:
             behavior = describe_export_behavior(self._draft_profile())
@@ -475,7 +493,7 @@ class ExportProfilesDialog(QDialog):
                 self.loud_warn_lbl.setVisible(False)
                 self._audio_form.setRowVisible(self.loud_warn_lbl, False)
         except ValueError as exc:
-            self.behavior_lbl.setText(f"配置错误: {exc}")
+            self.behavior_lbl.setText(t("export.config_error", error=exc))
             self.loud_warn_lbl.setText("")
             self.loud_warn_lbl.setVisible(False)
             self._audio_form.setRowVisible(self.loud_warn_lbl, False)
@@ -483,7 +501,7 @@ class ExportProfilesDialog(QDialog):
         self._update_preview()
 
     def _browse_out_dir(self) -> None:
-        chosen = QFileDialog.getExistingDirectory(self, "选择导出根目录")
+        chosen = QFileDialog.getExistingDirectory(self, t("export.pick_out_dir"))
         if chosen:
             self.out_dir_edit.setText(chosen)
 
@@ -567,11 +585,11 @@ class ExportProfilesDialog(QDialog):
             rel = format_export_rel_path(_SAMPLE_META, "MyMusic", temp)
             self.preview_lbl.setText(rel)
         except Exception as exc:
-            self.preview_lbl.setText(f"模板错误: {exc}")
+            self.preview_lbl.setText(t("export.tpl_error", error=exc))
 
     def _on_new(self) -> None:
         self._store_active()
-        name, ok = QInputDialog.getText(self, "新建导出配置", "配置名称:")
+        name, ok = QInputDialog.getText(self, t("export.new_profile_title"), t("export.new_profile_prompt"))
         if not ok or not name.strip():
             return
         prof = ExportProfile(id=generate_id("prf", 8), name=name.strip())
@@ -581,7 +599,7 @@ class ExportProfilesDialog(QDialog):
 
     def _on_delete(self) -> None:
         if len(self.cfg.export_profiles) <= 1:
-            QMessageBox.warning(self, "无法删除", "至少需要保留一个导出配置。")
+            QMessageBox.warning(self, t("export.delete_blocked_title"), t("export.delete_blocked_body"))
             return
         idx = self.combo.currentIndex()
         if idx < 0:
@@ -594,7 +612,7 @@ class ExportProfilesDialog(QDialog):
         try:
             self._store_active()
         except ValueError as exc:
-            QMessageBox.warning(self, "导出配置无效", str(exc))
+            QMessageBox.warning(self, t("export.invalid_profile_title"), str(exc))
             return
         self.workspace.save_config(self.cfg)
         self.accept()
@@ -605,7 +623,7 @@ class ExportRunDialog(QDialog):
         self, track_count: int, profiles: list[ExportProfile], parent: QWidget | None = None
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("导出曲目")
+        self.setWindowTitle(t("export.run.title"))
         self.resize(440, 210)
 
         layout = QVBoxLayout(self)
@@ -618,21 +636,21 @@ class ExportRunDialog(QDialog):
         cl.setContentsMargins(14, 12, 14, 12)
         cl.setSpacing(10)
 
-        cl.addWidget(QLabel(f"准备导出 <b>{track_count}</b> 首曲目"))
+        cl.addWidget(QLabel(t("export.run.ready_html", count=track_count)))
         form = QFormLayout()
         form.setSpacing(8)
         self.profile_combo = QComboBox()
         for p in profiles:
             self.profile_combo.addItem(p.name, p.id)
-        self.force_chk = QCheckBox("强制重新编码与写入（忽略增量跳过）")
-        form.addRow("导出配置", self.profile_combo)
-        form.addRow("选项", self.force_chk)
+        self.force_chk = QCheckBox(t("export.run.force_overwrite"))
+        form.addRow(t("export.run.profile_label"), self.profile_combo)
+        form.addRow(t("export.run.options_label"), self.force_chk)
         cl.addLayout(form)
         layout.addWidget(card)
         layout.addStretch(1)
 
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        localize_button_box(btns, ok_text="开始导出", cancel_text="取消")
+        localize_button_box(btns, ok_text=t("export.run.start_btn"), cancel_text=t("common.cancel"))
         btns.accepted.connect(self.accept)
         btns.rejected.connect(self.reject)
         layout.addWidget(btns)
