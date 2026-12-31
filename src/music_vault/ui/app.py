@@ -8,6 +8,8 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from .. import __version__
+from ..i18n import init_locale
+from ..storage.paths import load_app_settings
 from .diagnostics import record_failure
 from .icons import asset_path
 from .main_window import MainWindow
@@ -25,6 +27,7 @@ def main() -> None:
     app.setApplicationVersion(__version__)
     app.setWindowIcon(QIcon(asset_path("vault.svg")))
     apply_theme(app)
+    init_locale(load_app_settings().language)
     win = MainWindow()
     win.show()
     sys.exit(app.exec())

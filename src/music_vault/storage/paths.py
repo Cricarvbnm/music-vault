@@ -50,6 +50,7 @@ def get_local_cache_dir() -> Path:
 class AppSettings(BaseModel):
     workspace_dir: str | None = None
     proxy_url: str = ""
+    language: str = "auto"
 
     def effective_workspace_dir(self) -> Path:
         if self.workspace_dir and self.workspace_dir.strip():
